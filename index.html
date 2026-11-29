@@ -878,6 +878,12 @@ const DICT = {
   auto:{ar:'تلقائي',en:'auto'},
   oils_sales:{ar:'مبيعات الزيوت',en:'Oils sales'},
   incoming:{ar:'الوارد',en:'Incoming'},
+  migrate_local:{ar:'ارفع الداتا المحلية للسحابة',en:'Upload local data to cloud'},
+  migrate_hint:{ar:'لو الداتا القديمة اختفت بعد توصيل السحابة — دي محفوظة في المتصفح. اضغط هنا مرة واحدة من على الجهاز اللي كنت بتسجّل عليه عشان تنقلها للسحابة وتبان في كل الأجهزة.',en:'If your old local data vanished after connecting the cloud — it is still saved in this browser. Click once from the device you used, to copy it to the cloud so it shows everywhere.'},
+  migrate_confirm:{ar:'هيتم رفع كل الورديات والإعدادات المحفوظة على الجهاز ده للسحابة. تمام؟',en:'This uploads all shifts and settings saved on this device to the cloud. Continue?'},
+  migrate_working:{ar:'جاري الرفع للسحابة...',en:'Uploading to cloud...'},
+  migrate_done:{ar:'تم رفع الداتا للسحابة ✓ — سجّل دخول تاني',en:'Local data uploaded to cloud ✓ — please sign in again'},
+  migrate_none:{ar:'مفيش داتا محلية على الجهاز ده',en:'No local data on this device'},
   rev_collect_sheet:{ar:'الإيرادات والتحصيل',en:'Revenue & Collections'},
   comm_exp_sheet:{ar:'العمولات والمصروفات',en:'Commissions & Expenses'},
   company_deposits:{ar:'مدفوعات الشركات',en:'Company payments'},
@@ -1174,7 +1180,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v32 • 22:40 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v33 • 22:50 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -1584,6 +1590,51 @@ async function cloudAddUser(u){const {data,error}=await CLOUD.sb.rpc('app_add_us
 async function cloudUpdateUser(id,u){const {error}=await CLOUD.sb.rpc('app_update_user',{p_id:id,p_username:u.username,p_password:u.password,p_role:u.role,p_branch:u.branchId||'',p_name:u.name||'',p_pages:u.pages||null});if(error)throw error;}
 async function cloudDeleteUser(id){const {error}=await CLOUD.sb.rpc('app_delete_user',{p_id:id});if(error)throw error;}
 async function cloudRenameBranch(id,name){try{await CLOUD.sb.from('branches').update({name}).eq('id',id);}catch(e){cloudErr(e);}}
+
+/* ---------- one-time migration: push this browser's LOCAL data up to the cloud ----------
+   Used when a station entered data in local mode and then connected the cloud. The
+   local data stays in localStorage (APP_KEY); this copies every branch's settings,
+   shifts (mech + digital) and monthly entries into Supabase. Safe to run more than
+   once (upsert by id). */
+function localDataAvailable(){
+  try{const raw=localStorage.getItem(APP_KEY);if(!raw)return false;const o=JSON.parse(raw);
+    if(!o||!o.data)return false;
+    return Object.keys(o.data).some(bid=>{const d=o.data[bid]||{};return (d.shifts&&d.shifts.length)||(d.shiftsDigital&&d.shiftsDigital.length)||(d.monthlyEntries&&d.monthlyEntries.length);});
+  }catch(e){return false;}
+}
+async function migrateLocalToCloud(){
+  if(!CLOUD.on||!CLOUD.sb){toast(t('cloud_need'),'err');return;}
+  let old=null;try{old=JSON.parse(localStorage.getItem(APP_KEY));}catch(e){}
+  if(!old||!old.data||!localDataAvailable()){toast(t('migrate_none'),'err');return;}
+  if(!confirm(t('migrate_confirm')))return;
+  const btn=document.getElementById('migBtn');if(btn){btn.disabled=true;btn.textContent=t('migrate_working');}
+  let nShifts=0,nMon=0;
+  try{
+    for(const bid in old.data){
+      const d=old.data[bid];if(!d)continue;
+      const s=d.settings||defaultSettings();
+      await CLOUD.sb.from('settings').upsert({branch_id:bid,prices:s.prices,commission:s.commission,egpc:s.egpc||null,
+        opening_stock:s.openingStock||null,channel_opening:s.channelOpening||{},companies:s.companies||defaultCompanies(),
+        fuels:s.fuels||['p92','p95','solar'],supply_prices:s.supplyPrices||{},
+        supplier_ratio:(s.supplierRatio!=null&&s.supplierRatio!==''?s.supplierRatio:0.005),supplier_name:s.supplierName||'أولا',
+        supplier_opening:n(s.supplierOpening)||0,channel_manual:d.channelManual||[],supplier_entries:d.supplierEntries||[],
+        digital_entries:d.digitalEntries||[],ledger_manual:d.ledgerManual||[],partners:d.partners||[],partner_txns:d.partnerTxns||[],
+        updated_at:new Date().toISOString()});
+      const mech=(d.shifts||[]).map(x=>Object.assign({},x,{kind:x.kind||'mech'}));
+      const dig=(d.shiftsDigital||[]).map(x=>Object.assign({},x,{kind:'digital'}));
+      for(const sh of mech.concat(dig)){
+        if(!sh._id)sh._id=genId();
+        await CLOUD.sb.from('shifts').upsert({id:sh._id,branch_id:bid,shift_date:sh.date||null,data:sh});nShifts++;
+      }
+      for(const m of (d.monthlyEntries||[])){
+        if(!m._id)m._id=genId();
+        await CLOUD.sb.from('monthly_entries').upsert({id:m._id,branch_id:bid,data:m});nMon++;
+      }
+    }
+    toast(t('migrate_done')+` (${nShifts} / ${nMon})`);
+    setTimeout(()=>{logout();},1400);
+  }catch(e){cloudErr(e);if(btn){btn.disabled=false;btn.textContent=t('migrate_local');}}
+}
 
 /* ---------- setup modal ---------- */
 function cloudSetupModal(){
@@ -2336,7 +2387,11 @@ VIEWS.settings=function(){
       <div class="sect-head" style="margin-top:0"><h3>${t('cloud_setup')}</h3></div>
       <div class="note" style="margin-bottom:14px;border-inline-start-color:${(typeof CLOUD!=='undefined'&&CLOUD.on)?'var(--green)':'var(--amber)'}">${icon('truck')}<div>
         ${(typeof CLOUD!=='undefined'&&CLOUD.on)?('<b>'+t('cloud_mode')+'</b> — '+esc((CLOUD.cfg&&CLOUD.cfg.url)||'')):('<b>'+t('local_mode')+'</b> — '+t('cloud_intro'))}</div></div>
-      <button class="btn btn-primary" onclick="cloudSetupModal()">${icon('truck')} ${t('cloud_setup')}</button></div>`;
+      <button class="btn btn-primary" onclick="cloudSetupModal()">${icon('truck')} ${t('cloud_setup')}</button>
+      ${(typeof CLOUD!=='undefined'&&CLOUD.on&&typeof localDataAvailable==='function'&&localDataAvailable())?`
+        <div class="note" style="margin:14px 0 10px;border-inline-start-color:var(--amber)">${icon('file')}<div>${t('migrate_hint')}</div></div>
+        <button id="migBtn" class="btn" style="border-color:var(--amber);color:var(--brand2)" onclick="migrateLocalToCloud()">⬆️ ${t('migrate_local')}</button>`:''}
+      </div>`;
   }
   if(isSuper()){
     const st=branchSettings();
