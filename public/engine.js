@@ -53,7 +53,7 @@ const DICT = {
   cost_fixed:{ar:'ثابت لحد ما تغيّره',en:'fixed until changed'},
   supplier_ratio:{ar:'نسبة المورد',en:'Supplier ratio'},
   per_branch:{ar:'لكل فرع',en:'per branch'},
-  supplier_formula_hint:{ar:'مديونية المورد = الكمية × نسبة المورد × سعر التوريد. مثال: 11,500 × 0.005 × 22.02 = 1,266. النسبة والأسعار بتتغيّر لكل فرع.',en:'Debt = qty × ratio × supply price (per branch).'},
+  supplier_formula_hint:{ar:'مديونية المورد = (الكمية − الكمية × النسبة) × سعر التوريد. مثال: 11,500 − (11,500 × 0.005 = 57.5) = 11,442.5 ثم × 22.02 = 251,964. النسبة والأسعار بتتغيّر لكل فرع.',en:'Debt = (qty − qty×ratio) × supply price (per branch).'},
   supply:{ar:'توريد',en:'Supply'},
   payment:{ar:'سداد',en:'Payment'},
   from_below:{ar:'من الجدول تحت',en:'from table below'},
@@ -379,6 +379,10 @@ const DICT = {
   auto:{ar:'تلقائي',en:'auto'},
   oils_sales:{ar:'مبيعات الزيوت',en:'Oils sales'},
   incoming:{ar:'الوارد',en:'Incoming'},
+  rev_collect_sheet:{ar:'الإيرادات والتحصيل',en:'Revenue & Collections'},
+  comm_exp_sheet:{ar:'العمولات والمصروفات',en:'Commissions & Expenses'},
+  company_deposits:{ar:'مدفوعات الشركات',en:'Company payments'},
+  total_comm_liters:{ar:'إجمالي لترات العمولة (بنزين + سولار)',en:'Total commission liters (gasoline + diesel)'},
   invoice_no:{ar:'رقم الفاتورة',en:'Invoice #'},
   comm_per_liter:{ar:'العمولة (لكل لتر)',en:'Commission (per liter)'},
   comm_benzene:{ar:'عمولة البنزين',en:'Gasoline commission'},
@@ -671,7 +675,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v29-11 • 20:55';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v30 • 21:25';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -1913,7 +1917,7 @@ function cloudSettingsDebounced(){if(!CLOUD.on)return;clearTimeout(_setTimer);co
    station owes the supplier, minus payments. Plus net profit.
    ============================================================ */
 function saveAccounts(){saveDB();if(CLOUD.on)cloudSettingsDebounced();}
-const SUPPLY_FACTOR=5/1000;   // debt = qty × 5/1000 × supply price
+const SUPPLY_FACTOR=5/1000;   // debt = (qty − qty×ratio) × supply price   (ratio = shrinkage/عيار deducted from the quantity)
 function fuelKeyFromType(tp){return tp==='solar'?'solar':tp==='80'?'p80':tp==='92'?'p92':tp==='95'?'p95':null;}
 function supplyPrices(){const s=branchSettings();if(!s.supplyPrices)s.supplyPrices={p80:'',p92:'',p95:'',solar:''};return s.supplyPrices;}
 
@@ -2024,14 +2028,14 @@ function saveCompanyPay(){
 function delCompanyPay(date){DB.channelManual=(DB.channelManual||[]).filter(x=>!(x.channel===compSel&&x.date===date));saveAccounts();closeModal();toast(t('deleted'));render();}
 
 /* ---------------- SUPPLIER (أولا) ---------------- */
-let supYM='';
+let supYM=null;   // null = not chosen yet → defaults to latest month
 // supply entries (auto from every shift's incoming) × cost price
 function supplierRatio(){const s=branchSettings();return (s.supplierRatio===undefined||s.supplierRatio==='')?SUPPLY_FACTOR:n(s.supplierRatio);}
 function supplyEntriesAuto(){
   const sp=supplyPrices();const out=[];const ratio=supplierRatio();
   (DB.shifts||[]).forEach(s=>{(s.incoming||[]).forEach(e=>{
     const fk=fuelKeyFromType(e.type);const q=n(e.qty);if(!fk||!q)return;
-    const price=n(sp[fk]);const cost=q*ratio*price;
+    const price=n(sp[fk]);const cost=(q-q*ratio)*price;   // (الكمية − الكمية×النسبة) × السعر
     out.push({date:s.date,inv:e.invoice||'',fk,qty:q,price,plus:cost,minus:0,kind:'supply'});
   });});
   return out;
@@ -2042,6 +2046,7 @@ function supplierPayEntries(){
 VIEWS.supplier=function(){
   const name=branchSettings().supplierName||'أولا';
   const months=acctMonths((DB.supplierEntries||[]).map(e=>e.date));
+  if(supYM===null)supYM=months[0]||'';   // default to latest month so the invoice list isn't huge
   const ym=supYM&&months.includes(supYM)?supYM:'';
   const entries=supplyEntriesAuto().concat(supplierPayEntries());
   const L=runningLedger(entries,n(branchSettings().supplierOpening),ym);
@@ -2119,9 +2124,9 @@ function profitSummary(ym){
     fuelSales+=c.amt.p80+c.amt.p92+c.amt.p95+c.amt.solar;oilSales+=c.oils;commEarn+=c.commTotal;commExtra+=n(s.commExtra);exp+=c.expTotal;
     litersSold+=c.L.p80+c.L.p92+c.L.p95+c.L.solar;
   });
-  // supplier fee for the period (qty × 5/1000 × supply price)
+  // supplier fee for the period = (qty − qty×ratio) × supply price
   const ratio=supplierRatio();
-  let supplierFee=0;(DB.shifts||[]).filter(s=>match(s.date)).forEach(s=>{(s.incoming||[]).forEach(e=>{const fk=fuelKeyFromType(e.type);if(fk)supplierFee+=n(e.qty)*ratio*n(sp[fk]);});});
+  let supplierFee=0;(DB.shifts||[]).filter(s=>match(s.date)).forEach(s=>{(s.incoming||[]).forEach(e=>{const fk=fuelKeyFromType(e.type);if(fk){const q=n(e.qty);supplierFee+=(q-q*ratio)*n(sp[fk]);}});});
   const revenue=fuelSales+oilSales;            // gross sales handled (for display)
   const net=commEarn+oilSales-exp-supplierFee; // the station keeps commission; pays expenses & supplier fee
   return {fuelSales,oilSales,commEarn,commExtra,exp,supplierFee,revenue,net,litersSold};
@@ -2783,10 +2788,21 @@ function monthAutoSheet(A){
     ${kpi(t('net_cash'),money(A.netCash),'award','ic-y')}
     ${kpi(t('total_deposits'),money(A.deposits),'truck','ic-v')}
   </div>`;
-  h+=`<div class="print-area"><div class="pp-head"><div class="pp-logo">${LOGO_SVG}</div>
+  // company payments (deposits) for this month, per collection company
+  const comps=(typeof collectionCompanies==='function')?collectionCompanies():[];
+  const compPay={};comps.forEach(c=>compPay[c.id]=0);
+  (DB.channelManual||[]).forEach(m=>{if((m.date||'').slice(0,7)===A.ym&&compPay[m.channel]!=null)compPay[m.channel]+=n(m.deposit);});
+  const compPayTotal=comps.reduce((a,c)=>a+compPay[c.id],0);
+  const commLiters=A.L.p80+A.L.p92+A.L.p95+A.L.solar;
+  const foot=`<div class="pp-foot">${t('company')} · ${esc(branchName(APP.active.branch))} · ${new Date().toLocaleDateString('en-GB')}</div>`;
+
+  /* ============ SHEET 1 — الإيرادات والتحصيل ============ */
+  h+=`<div class="print-area">
+    <div class="pp-head"><div class="pp-logo">${LOGO_SVG}</div>
     <div><div class="pp-t">${t('company')} — ${esc(branchName(APP.active.branch))}</div>
-    <div class="pp-s">${t('monthly')} (${t('auto_from_shifts')}) · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
+    <div class="pp-s">${t('rev_collect_sheet')} · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
   h+=`<div class="pp-grid" style="grid-template-columns:1fr 1fr">
+    <div>
     <table class="pp"><tr><th>${t('amount')}</th><th>${t('price')}</th><th>${t('liters_sold')}</th><th>${t('sales_by_product')}</th></tr>
       ${A.L.p80||A.amt.p80?`<tr><td class="b">${money0(A.amt.p80)}</td><td></td><td>${money0(A.L.p80)}</td><td class="h">80</td></tr>`:''}
       <tr><td class="b">${money0(A.amt.p92)}</td><td></td><td>${money0(A.L.p92)}</td><td class="h">92</td></tr>
@@ -2794,6 +2810,13 @@ function monthAutoSheet(A){
       <tr><td class="b">${money0(A.amt.solar)}</td><td></td><td>${money0(A.L.solar)}</td><td class="h">${t('solar')}</td></tr>
       <tr><td class="b">${money0(A.oils)}</td><td></td><td></td><td class="h">${t('oils_sales')}</td></tr>
       <tr><td class="b">${money0(incomeTotal)}</td><td colspan="3" class="h">${t('income_total')}</td></tr></table>
+    <table class="pp"><tr><th>${t('amount')} (${t('liter')})</th><th>${t('incoming')}</th></tr>
+      ${A.incoming.p80?`<tr><td>${money0(A.incoming.p80)}</td><td class="h">80</td></tr>`:''}
+      <tr><td>${money0(A.incoming.p92)}</td><td class="h">92</td></tr>
+      <tr><td>${money0(A.incoming.p95)}</td><td class="h">95</td></tr>
+      <tr><td>${money0(A.incoming.solar)}</td><td class="h">${t('solar')}</td></tr></table>
+    </div>
+    <div>
     <table class="pp"><tr><th>${t('amount')}</th><th>${t('collections')}</th></tr>
       <tr><td>${money0(A.col.bank)}</td><td class="h">بنك</td></tr>
       <tr><td>${money0(A.col.petroapp)}</td><td class="h">${t('petroapp')}</td></tr>
@@ -2801,8 +2824,18 @@ function monthAutoSheet(A){
       <tr><td>${money0(A.col.petropay)}</td><td class="h">${t('petropay')}</td></tr>
       <tr><td class="b">${money0(A.colTotal)}</td><td class="h">${t('total')}</td></tr>
       <tr><td>${money0(A.deposits)}</td><td class="h">${t('bank_deposit')}</td></tr>
-      <tr><td class="b">${money0(A.netCash)}</td><td class="h">${t('net_cash')}</td></tr></table></div>`;
+      <tr><td class="b">${money0(A.netCash)}</td><td class="h">${t('net_cash')}</td></tr></table>
+    <table class="pp"><tr><th>${t('amount')}</th><th>${t('company_deposits')}</th></tr>
+      ${comps.map(c=>`<tr><td>${money0(compPay[c.id])}</td><td class="h">${esc(c.name)}</td></tr>`).join('')||'<tr><td></td><td></td></tr>'}
+      <tr><td class="b">${money0(compPayTotal)}</td><td class="h">${t('total')}</td></tr></table>
+    </div></div>`;
+  h+=foot;
+
+  /* ============ SHEET 2 — العمولات والمصروفات ============ */
   const expRows=Object.keys(A.expMap).sort((a,b)=>A.expMap[b]-A.expMap[a]);
+  h+=`<div class="pp-head" style="page-break-before:always;margin-top:26px"><div class="pp-logo">${LOGO_SVG}</div>
+    <div><div class="pp-t">${t('company')} — ${esc(branchName(APP.active.branch))}</div>
+    <div class="pp-s">${t('comm_exp_sheet')} · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
   h+=`<div class="pp-grid" style="grid-template-columns:1fr 1fr">
     <div><table class="pp"><tr><th>${t('amount')}</th><th>${t('expenses')} (${t('by_band')})</th></tr>
       ${expRows.map(k=>{const det=A.expDetail[k]||[];const detailRows=det.map(d=>`<tr style="background:var(--panel2)"><td style="font-size:10px">${money0(d.amount)}</td><td style="font-size:10px;padding-inline-start:18px">${esc(d.label)} <span style="color:#999">${d.date?fmtDate(d.date):''}</span></td></tr>`).join('');
@@ -2814,18 +2847,13 @@ function monthAutoSheet(A){
         <tr><td>${money0(A.commB)}</td><td></td><td>${money0(A.L.p80+A.L.p92+A.L.p95)}</td><td class="h">${t('comm_benzene')}</td></tr>
         <tr><td>${money0(A.commS)}</td><td></td><td>${money0(A.L.solar)}</td><td class="h">${t('comm_solar')}</td></tr>
         ${A.commExtra?`<tr><td>${money0(A.commExtra)}</td><td colspan="2"></td><td class="h">${t('comm_extra')}</td></tr>`:''}
-        <tr><td class="b">${money0(A.commB+A.commS+A.commExtra)}</td><td colspan="3" class="h">${t('total')}</td></tr></table>
-      <table class="pp"><tr><td class="b">${money0(A.L.p80+A.L.p92+A.L.p95+A.L.solar)}</td><td class="h">${t('total_liters_sold')}</td></tr></table>
-      <table class="pp"><tr><th>${t('amount')} (${t('liter')})</th><th>${t('incoming')}</th></tr>
-        ${A.incoming.p80?`<tr><td>${money0(A.incoming.p80)}</td><td class="h">80</td></tr>`:''}
-        <tr><td>${money0(A.incoming.p92)}</td><td class="h">92</td></tr>
-        <tr><td>${money0(A.incoming.p95)}</td><td class="h">95</td></tr>
-        <tr><td>${money0(A.incoming.solar)}</td><td class="h">${t('solar')}</td></tr></table>
+        <tr><td class="b">${money0(A.commB+A.commS+A.commExtra)}</td><td></td><td class="b">${money0(commLiters)}</td><td class="h">${t('total')}</td></tr></table>
+      <table class="pp"><tr><td class="b">${money0(commLiters)}</td><td class="h">${t('total_comm_liters')}</td></tr></table>
     </div></div>`;
   h+=`<table class="pp" style="max-width:380px;margin-inline:auto"><tr>
     <td class="b" style="background:#1f9d6b;color:#fff;font-size:15px;-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(profit)}</td>
     <th style="background:#1f9d6b">${t('profit')} (${t('income_total')} − ${t('exp_total')})</th></tr></table>`;
-  h+=`<div class="pp-foot">${t('company')} · ${esc(branchName(APP.active.branch))} · ${new Date().toLocaleDateString('en-GB')}</div></div>`;
+  h+=foot+`</div>`;
   return h;
 }
 
