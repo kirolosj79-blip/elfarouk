@@ -385,6 +385,13 @@ const DICT = {
   migrate_working:{ar:'جاري الرفع للسحابة...',en:'Uploading to cloud...'},
   migrate_done:{ar:'تم رفع الداتا للسحابة ✓ — سجّل دخول تاني',en:'Local data uploaded to cloud ✓ — please sign in again'},
   migrate_none:{ar:'مفيش داتا محلية على الجهاز ده',en:'No local data on this device'},
+  dedupe_btn:{ar:'حذف الورديات المكررة',en:'Remove duplicate shifts'},
+  dedupe_confirm:{ar:'هيتم مسح الورديات المكررة (نفس اليوم ونفس النوع) ويفضل واحدة بس لكل يوم. تمام؟',en:'Removes duplicate shifts (same day & type), keeping one per day. Continue?'},
+  dedupe_done:{ar:'تم حذف المكرر ✓ — سجّل دخول تاني',en:'Duplicates removed ✓ — sign in again'},
+  backup_btn:{ar:'تحميل نسخة احتياطية',en:'Download backup'},
+  backup_done:{ar:'تم تحميل النسخة الاحتياطية ✓',en:'Backup downloaded ✓'},
+  backup_auto:{ar:'بيتعمل نسخة احتياطية أوتوماتيك أول ما تفتح في كل شهر جديد (للمدير فقط).',en:'An automatic backup downloads on first open each new month (super admin).'},
+  synced:{ar:'تم التحديث من السحابة',en:'Synced from cloud'},
   rev_collect_sheet:{ar:'الإيرادات والتحصيل',en:'Revenue & Collections'},
   comm_exp_sheet:{ar:'العمولات والمصروفات',en:'Commissions & Expenses'},
   company_deposits:{ar:'مدفوعات الشركات',en:'Company payments'},
@@ -661,6 +668,7 @@ function monthlyLabel(sheet){
    VIEWS
    ============================================================ */
 function render(){
+  window._editing=false;   // a normal view is showing (forms set this true)
   destroyCharts();
   applyChrome();
   const v=document.getElementById('view');
@@ -681,7 +689,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v33 • 22:50 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v34 • 23:05 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -787,7 +795,7 @@ function login(username,password){
   else APP.active.branch=APP.active.branch||'b1';
   syncDB();saveAPP();return true;
 }
-function logout(){APP.session.userId=null;USER=null;if(typeof CLOUD!=='undefined')CLOUD.on=false;if(!cloudConfigured())saveAPP();showLogin();}
+function logout(){APP.session.userId=null;USER=null;if(typeof stopCloudPoll==='function')stopCloudPoll();if(typeof CLOUD!=='undefined')CLOUD.on=false;if(!cloudConfigured())saveAPP();showLogin();}
 function isSuper(){return USER&&USER.role==='super';}
 function canAllBranches(){return USER&&(USER.role==='super'||USER.role==='manager_all');} // can switch any branch
 function canDelete(){return isSuper();}                 // only the super admin deletes
@@ -1098,10 +1106,105 @@ async function cloudRenameBranch(id,name){try{await CLOUD.sb.from('branches').up
    shifts (mech + digital) and monthly entries into Supabase. Safe to run more than
    once (upsert by id). */
 function localDataAvailable(){
+  try{if(localStorage.getItem('farouk_migrated_v1')==='1')return false;}catch(e){}  // already uploaded once → don't offer again (prevents duplicates)
   try{const raw=localStorage.getItem(APP_KEY);if(!raw)return false;const o=JSON.parse(raw);
     if(!o||!o.data)return false;
     return Object.keys(o.data).some(bid=>{const d=o.data[bid]||{};return (d.shifts&&d.shifts.length)||(d.shiftsDigital&&d.shiftsDigital.length)||(d.monthlyEntries&&d.monthlyEntries.length);});
   }catch(e){return false;}
+}
+/* remove duplicate shifts from the cloud: keep ONE per (branch + date + kind) */
+async function cloudDedupeShifts(){
+  if(!CLOUD.on||!CLOUD.sb){toast(t('cloud_need'),'err');return;}
+  if(!confirm(t('dedupe_confirm')))return;
+  const btn=document.getElementById('dedupBtn');if(btn){btn.disabled=true;btn.textContent=t('migrate_working');}
+  let removed=0;
+  try{
+    const bids=APP.branches.map(b=>b.id);
+    const {data:rows,error}=await CLOUD.sb.from('shifts').select('id,branch_id,shift_date,data').in('branch_id',bids);
+    if(error)throw error;
+    const seen={},toDel=[];
+    (rows||[]).forEach(r=>{
+      const kind=(r.data&&r.data.kind)||'mech';
+      const key=r.branch_id+'|'+(r.shift_date||'')+'|'+kind;
+      if(seen[key])toDel.push(r.id);else seen[key]=1;
+    });
+    for(const id of toDel){const {error:de}=await CLOUD.sb.from('shifts').delete().eq('id',id);if(!de)removed++;}
+    try{localStorage.setItem('farouk_migrated_v1','1');}catch(e){}  // cloud already has the data → hide the upload button (no re-duplication)
+    toast(t('dedupe_done')+' ('+removed+')');
+    setTimeout(()=>{logout();},1300);
+  }catch(e){cloudErr(e);if(btn){btn.disabled=false;btn.textContent=t('dedupe_btn');}}
+}
+/* download a full JSON backup of all loaded branches (works in cloud or local mode) */
+function exportBackup(silent){
+  try{
+    const payload={app:'farouk',version:(typeof APP_VERSION!=='undefined'?APP_VERSION:''),exportedAt:new Date().toISOString(),
+      branches:APP.branches,users:(isSuper()?APP.users:undefined),data:APP.data};
+    const blob=new Blob([JSON.stringify(payload)],{type:'application/json'});
+    const url=URL.createObjectURL(blob);const a=document.createElement('a');
+    a.href=url;a.download='farouk-backup-'+new Date().toISOString().slice(0,10)+'.json';
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+    try{localStorage.setItem('farouk_last_backup',new Date().toISOString().slice(0,7));}catch(e){}
+    if(!silent)toast(t('backup_done'));
+  }catch(e){toast('backup error','err');}
+}
+/* auto monthly backup: once per calendar month, for the super admin */
+function maybeMonthlyBackup(){
+  try{
+    const now=new Date().toISOString().slice(0,7);
+    let last=null;try{last=localStorage.getItem('farouk_last_backup');}catch(e){}
+    if(last!==now && USER && isSuper()) setTimeout(()=>exportBackup(true),5000);
+  }catch(e){}
+}
+
+/* ---------- live auto-refresh (no manual refresh needed) ----------
+   Every 15s, re-check the active branch's shifts in the cloud. If another
+   device changed something, reload that branch and re-render — but never
+   while the user is entering data or a dialog is open. */
+let _pollTimer=null,_pollSig=null;
+function startCloudPoll(){
+  if(!CLOUD.on)return;
+  if(_pollTimer){clearInterval(_pollTimer);_pollTimer=null;}
+  _pollSig=null;
+  _pollTimer=setInterval(cloudPollTick,15000);
+}
+function stopCloudPoll(){if(_pollTimer){clearInterval(_pollTimer);_pollTimer=null;}_pollSig=null;}
+const POLL_VIEWS=['shifts','shifts_digital','dashboard','companies','supplier','monthly','reports','income_expense','digital_mech','partners','inventory'];
+async function cloudPollTick(){
+  try{
+    if(!CLOUD.on||!CLOUD.sb||window._editing)return;
+    const mr=document.getElementById('modalRoot');if(mr&&mr.children.length)return;
+    if(POLL_VIEWS.indexOf(ROUTE)<0)return;
+    const bid=APP.active.branch;
+    const {data:rows,error}=await CLOUD.sb.from('shifts').select('id').eq('branch_id',bid);
+    if(error)return;
+    const sig=(rows||[]).map(r=>r.id).sort().join(',');
+    if(_pollSig!==null && sig!==_pollSig){
+      await cloudReloadBranch(bid);
+      if(!window._editing){render();toast(t('synced'));}
+    }
+    _pollSig=sig;
+  }catch(e){}
+}
+/* re-fetch ONE branch from the cloud (settings + shifts + monthly) */
+async function cloudReloadBranch(bid){
+  const sb=CLOUD.sb;if(!sb)return;
+  const d=emptyBranch();
+  const {data:sets}=await sb.from('settings').select('*').eq('branch_id',bid);
+  const st=(sets&&sets[0])||null;
+  if(st){d.settings={prices:st.prices,commission:st.commission,egpc:st.egpc||undefined,openingStock:st.opening_stock||undefined,
+      channelOpening:st.channel_opening||undefined,companies:(st.companies&&st.companies.length?st.companies:defaultCompanies()),
+      fuels:(st.fuels&&st.fuels.length?st.fuels:undefined),supplyPrices:st.supply_prices||undefined,
+      supplierRatio:(st.supplier_ratio!=null?st.supplier_ratio:undefined),supplierName:st.supplier_name||'أولا',supplierOpening:st.supplier_opening||''};
+    d.partners=st.partners||[];d.partnerTxns=st.partner_txns||[];
+    d.channelManual=st.channel_manual||[];d.supplierEntries=st.supplier_entries||[];d.digitalEntries=st.digital_entries||[];d.ledgerManual=st.ledger_manual||[];}
+  const {data:shifts}=await sb.from('shifts').select('*').eq('branch_id',bid);
+  (shifts||[]).forEach(r=>{const o=r.data||{};o._id=r.id;if(o.kind==='digital')d.shiftsDigital.push(o);else d.shifts.push(o);});
+  d.shifts.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const {data:mon}=await sb.from('monthly_entries').select('*').eq('branch_id',bid);
+  (mon||[]).forEach(r=>{const o=r.data||{};o._id=r.id;d.monthlyEntries.push(o);});
+  const {data:imgs}=await sb.from('images').select('*').eq('branch_id',bid);
+  (imgs||[]).forEach(r=>d.images.push({_id:r.id,name:r.name,data:r.data,date:(r.created_at||'').slice(0,10)}));
+  APP.data[bid]=d;if(APP.active.branch===bid)syncDB();
 }
 async function migrateLocalToCloud(){
   if(!CLOUD.on||!CLOUD.sb){toast(t('cloud_need'),'err');return;}
@@ -1132,6 +1235,7 @@ async function migrateLocalToCloud(){
         await CLOUD.sb.from('monthly_entries').upsert({id:m._id,branch_id:bid,data:m});nMon++;
       }
     }
+    try{localStorage.setItem('farouk_migrated_v1','1');}catch(e){}  // mark done → button won't show again (no duplicates)
     toast(t('migrate_done')+` (${nShifts} / ${nMon})`);
     setTimeout(()=>{logout();},1400);
   }catch(e){cloudErr(e);if(btn){btn.disabled=false;btn.textContent=t('migrate_local');}}
@@ -1888,7 +1992,12 @@ VIEWS.settings=function(){
       <div class="sect-head" style="margin-top:0"><h3>${t('cloud_setup')}</h3></div>
       <div class="note" style="margin-bottom:14px;border-inline-start-color:${(typeof CLOUD!=='undefined'&&CLOUD.on)?'var(--green)':'var(--amber)'}">${icon('truck')}<div>
         ${(typeof CLOUD!=='undefined'&&CLOUD.on)?('<b>'+t('cloud_mode')+'</b> — '+esc((CLOUD.cfg&&CLOUD.cfg.url)||'')):('<b>'+t('local_mode')+'</b> — '+t('cloud_intro'))}</div></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
       <button class="btn btn-primary" onclick="cloudSetupModal()">${icon('truck')} ${t('cloud_setup')}</button>
+      <button class="btn" onclick="exportBackup()">${icon('file')} ${t('backup_btn')}</button>
+      ${(typeof CLOUD!=='undefined'&&CLOUD.on)?`<button id="dedupBtn" class="btn btn-danger" onclick="cloudDedupeShifts()">${t('dedupe_btn')}</button>`:''}
+      </div>
+      <div class="hint" style="margin-top:8px">${t('backup_auto')}</div>
       ${(typeof CLOUD!=='undefined'&&CLOUD.on&&typeof localDataAvailable==='function'&&localDataAvailable())?`
         <div class="note" style="margin:14px 0 10px;border-inline-start-color:var(--amber)">${icon('file')}<div>${t('migrate_hint')}</div></div>
         <button id="migBtn" class="btn" style="border-color:var(--amber);color:var(--brand2)" onclick="migrateLocalToCloud()">⬆️ ${t('migrate_local')}</button>`:''}
@@ -2311,20 +2420,32 @@ function calibForMonth(kind,ym){
 }
 
 /* ---------- list (shared by both kinds) ---------- */
+let shiftListYM={mech:null,digital:null};
+function shiftMonthsList(kind){
+  const set={};shiftStore(kind).forEach(s=>{if(s.date)set[s.date.slice(0,7)]=1;});
+  return Object.keys(set).sort().reverse();
+}
 function shiftListView(kind){
   const route=kind==='digital'?'shifts_digital':'shifts';
   const title=kind==='digital'?t('shifts_digital'):t('shifts');
   const sh=shiftStore(kind);
+  const months=shiftMonthsList(kind);
+  if(shiftListYM[kind]===null)shiftListYM[kind]=months[0]||'';   // default to latest month so it isn't a huge list
+  const ym=shiftListYM[kind]&&months.includes(shiftListYM[kind])?shiftListYM[kind]:'';
   let h=`<div class="toolbar no-print"><button class="btn btn-primary" onclick="shiftForm(-1,'${kind}')">${icon('clock')} ${t('new_shift_day')}</button>
     <span class="pill">${icon('truck')} ${esc(branchName(APP.active.branch))}</span>
+    ${months.length?`<div class="field" style="margin:0;min-width:150px"><select onchange="shiftListYM['${kind}']=this.value;render()">
+      <option value="">${t('all_months')}</option>${months.map(m=>`<option value="${m}" ${m===ym?'selected':''}>${monthLabelAr(m)}</option>`).join('')}</select></div>`:''}
     <span class="spacer"></span>${sh.length?`<button class="btn" onclick="exportCSV('shifts')">${t('export_csv')}</button>`:''}</div>`;
   h+=`<div class="note no-print" style="margin-bottom:16px">${icon('file')}<div>${t('assumption_note')}</div></div>`;
   // digital closings are hidden from everyone except the super admin (data-entry can only ADD)
   if(kind==='digital'&&!isSuper())
     return h+`<div class="card"><div class="empty">${icon('file')}<div>${t('digital_entry_only')}</div></div></div>`;
   if(!sh.length)return h+`<div class="card"><div class="empty">${icon('clock')}<div>${t('no_shifts')}</div></div></div>`;
+  const list=sh.filter(s=>!ym||(s.date||'').slice(0,7)===ym);
+  if(!list.length)return h+`<div class="card"><div class="empty">${icon('clock')}<div>${t('no_shifts_month')}</div></div></div>`;
   h+=`<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(330px,1fr))">`;
-  sh.slice().reverse().forEach(s=>{
+  list.slice().reverse().forEach(s=>{
     const idx=sh.indexOf(s);const c=computeShift(s);
     h+=`<div class="card card-pad">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
@@ -2350,6 +2471,7 @@ function delShift2(i,kind){if(!canDelete())return;if(!confirm(t('confirm_del')))
 /* ---------- entry form ---------- */
 let SHIDX=-1, SHKIND='mech';
 function shiftForm(idx,kind){
+  window._editing=true;   // pause cloud auto-refresh while entering a shift
   SHKIND=kind||'mech';SHIDX=idx;
   const store=shiftStore(SHKIND);
   window._sh = ensureShiftShape(idx>=0 ? JSON.parse(JSON.stringify(store[idx])) : newShift(SHKIND));
@@ -2862,9 +2984,31 @@ function monthAutoSheet(A){
   const commLiters=A.L.p80+A.L.p92+A.L.p95+A.L.solar;
   const foot=`<div class="pp-foot">${t('company')} · ${esc(branchName(APP.active.branch))} · ${new Date().toLocaleDateString('en-GB')}</div>`;
 
-  /* ============ SHEET 1 — الإيرادات والتحصيل ============ */
+  const expRows=Object.keys(A.expMap).sort((a,b)=>A.expMap[b]-A.expMap[a]);
+
+  /* ============ SHEET 1 — المصروفات + عمولة البنزين ============ */
   h+=`<div class="print-area">
     <div class="pp-head"><div class="pp-logo">${LOGO_SVG}</div>
+    <div><div class="pp-t">${t('company')} — ${esc(branchName(APP.active.branch))}</div>
+    <div class="pp-s">${t('comm_exp_sheet')} · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
+  h+=`<div class="pp-grid" style="grid-template-columns:1fr 1fr">
+    <div><table class="pp"><tr><th>${t('amount')}</th><th>${t('expenses')} (${t('by_band')})</th></tr>
+      ${expRows.map(k=>{const det=A.expDetail[k]||[];const detailRows=det.map(d=>`<tr style="background:var(--panel2)"><td style="font-size:10px">${money0(d.amount)}</td><td style="font-size:10px;padding-inline-start:18px">${esc(d.label)} <span style="color:#999">${d.date?fmtDate(d.date):''}</span></td></tr>`).join('');
+        return `<tr class="exp-band" style="cursor:pointer" onclick="this.nextElementSibling&&this.nextElementSibling.classList.toggle('exp-hidden')"><td class="b">${money0(A.expMap[k])}</td><td class="h">▸ ${esc(k)} <span style="color:#999;font-weight:400">(${det.length})</span></td></tr>
+        <tr class="exp-hidden no-print-hide"><td colspan="2" style="padding:0"><table style="width:100%;border-collapse:collapse">${detailRows}</table></td></tr>`;}).join('')||'<tr><td></td><td></td></tr>'}
+      <tr><td class="b">${money0(A.expTotal)}</td><td class="h">${t('exp_total')}</td></tr></table></div>
+    <div>
+      <table class="pp"><tr><th>${t('amount')}</th><th>${t('comm_rate')}</th><th>${t('liters_sold')}</th><th>${t('comm_per_liter')}</th></tr>
+        <tr><td>${money0(A.commB)}</td><td></td><td>${money0(A.L.p80+A.L.p92+A.L.p95)}</td><td class="h">${t('comm_benzene')}</td></tr>
+        <tr><td>${money0(A.commS)}</td><td></td><td>${money0(A.L.solar)}</td><td class="h">${t('comm_solar')}</td></tr>
+        ${A.commExtra?`<tr><td>${money0(A.commExtra)}</td><td colspan="2"></td><td class="h">${t('comm_extra')}</td></tr>`:''}
+        <tr><td class="b">${money0(A.commB+A.commS+A.commExtra)}</td><td></td><td class="b">${money0(commLiters)}</td><td class="h">${t('total')}</td></tr></table>
+      <table class="pp"><tr><td class="b">${money0(commLiters)}</td><td class="h">${t('total_comm_liters')}</td></tr></table>
+    </div></div>`;
+  h+=foot;
+
+  /* ============ SHEET 2 — الإيرادات (بنزين + سولار) + الشركات ============ */
+  h+=`<div class="pp-head" style="page-break-before:always;margin-top:26px"><div class="pp-logo">${LOGO_SVG}</div>
     <div><div class="pp-t">${t('company')} — ${esc(branchName(APP.active.branch))}</div>
     <div class="pp-s">${t('rev_collect_sheet')} · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
   h+=`<div class="pp-grid" style="grid-template-columns:1fr 1fr">
@@ -2883,7 +3027,7 @@ function monthAutoSheet(A){
       <tr><td>${money0(A.incoming.solar)}</td><td class="h">${t('solar')}</td></tr></table>
     </div>
     <div>
-    <table class="pp"><tr><th>${t('amount')}</th><th>${t('collections')}</th></tr>
+    <table class="pp"><tr><th>${t('amount')}</th><th>${t('collections')} (${t('companies')})</th></tr>
       <tr><td>${money0(A.col.bank)}</td><td class="h">بنك</td></tr>
       <tr><td>${money0(A.col.petroapp)}</td><td class="h">${t('petroapp')}</td></tr>
       <tr><td>${money0(A.col.octane)}</td><td class="h">${t('octane')}</td></tr>
@@ -2894,27 +3038,6 @@ function monthAutoSheet(A){
     <table class="pp"><tr><th>${t('amount')}</th><th>${t('company_deposits')}</th></tr>
       ${comps.map(c=>`<tr><td>${money0(compPay[c.id])}</td><td class="h">${esc(c.name)}</td></tr>`).join('')||'<tr><td></td><td></td></tr>'}
       <tr><td class="b">${money0(compPayTotal)}</td><td class="h">${t('total')}</td></tr></table>
-    </div></div>`;
-  h+=foot;
-
-  /* ============ SHEET 2 — العمولات والمصروفات ============ */
-  const expRows=Object.keys(A.expMap).sort((a,b)=>A.expMap[b]-A.expMap[a]);
-  h+=`<div class="pp-head" style="page-break-before:always;margin-top:26px"><div class="pp-logo">${LOGO_SVG}</div>
-    <div><div class="pp-t">${t('company')} — ${esc(branchName(APP.active.branch))}</div>
-    <div class="pp-s">${t('comm_exp_sheet')} · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
-  h+=`<div class="pp-grid" style="grid-template-columns:1fr 1fr">
-    <div><table class="pp"><tr><th>${t('amount')}</th><th>${t('expenses')} (${t('by_band')})</th></tr>
-      ${expRows.map(k=>{const det=A.expDetail[k]||[];const detailRows=det.map(d=>`<tr style="background:var(--panel2)"><td style="font-size:10px">${money0(d.amount)}</td><td style="font-size:10px;padding-inline-start:18px">${esc(d.label)} <span style="color:#999">${d.date?fmtDate(d.date):''}</span></td></tr>`).join('');
-        return `<tr class="exp-band" style="cursor:pointer" onclick="this.nextElementSibling&&this.nextElementSibling.classList.toggle('exp-hidden')"><td class="b">${money0(A.expMap[k])}</td><td class="h">▸ ${esc(k)} <span style="color:#999;font-weight:400">(${det.length})</span></td></tr>
-        <tr class="exp-hidden no-print-hide"><td colspan="2" style="padding:0"><table style="width:100%;border-collapse:collapse">${detailRows}</table></td></tr>`;}).join('')||'<tr><td></td><td></td></tr>'}
-      <tr><td class="b">${money0(A.expTotal)}</td><td class="h">${t('exp_total')}</td></tr></table></div>
-    <div>
-      <table class="pp"><tr><th>${t('amount')}</th><th>${t('comm_rate')}</th><th>${t('liters_sold')}</th><th>${t('comm_per_liter')}</th></tr>
-        <tr><td>${money0(A.commB)}</td><td></td><td>${money0(A.L.p80+A.L.p92+A.L.p95)}</td><td class="h">${t('comm_benzene')}</td></tr>
-        <tr><td>${money0(A.commS)}</td><td></td><td>${money0(A.L.solar)}</td><td class="h">${t('comm_solar')}</td></tr>
-        ${A.commExtra?`<tr><td>${money0(A.commExtra)}</td><td colspan="2"></td><td class="h">${t('comm_extra')}</td></tr>`:''}
-        <tr><td class="b">${money0(A.commB+A.commS+A.commExtra)}</td><td></td><td class="b">${money0(commLiters)}</td><td class="h">${t('total')}</td></tr></table>
-      <table class="pp"><tr><td class="b">${money0(commLiters)}</td><td class="h">${t('total_comm_liters')}</td></tr></table>
     </div></div>`;
   h+=`<table class="pp" style="max-width:380px;margin-inline:auto"><tr>
     <td class="b" style="background:#1f9d6b;color:#fff;font-size:15px;-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(profit)}</td>
@@ -2987,6 +3110,7 @@ function monthForm(idx){
 }
 function moNum(path,val){return `<input class="side-in" type="number" step="any" value="${val===''||val==null?'':val}" oninput="moSet('${path}',this.value)">`;}
 function renderMonthForm(){
+  window._editing=true;   // pause cloud auto-refresh while editing the monthly sheet
   const m=window._mo;
   let h=`<div class="toolbar no-print"><button class="btn btn-ghost" onclick="go('monthly')">← ${t('monthly')}</button>
     <span class="spacer"></span><button class="btn btn-primary" onclick="saveMonth()">${t('save')}</button></div>`;
@@ -3372,6 +3496,8 @@ async function doLogin(e){
       document.getElementById('loginScreen').style.display='none';
       document.getElementById('app').style.display='';
       ROUTE=firstAllowedRoute();renderNav();render();
+      if(typeof maybeMonthlyBackup==='function')maybeMonthlyBackup();
+      if(typeof startCloudPoll==='function')startCloudPoll();
     }catch(err){fail(((err&&err.message)||err));}
     return false;
   }
@@ -3379,6 +3505,7 @@ async function doLogin(e){
     document.getElementById('loginScreen').style.display='none';
     document.getElementById('app').style.display='';
     ROUTE=firstAllowedRoute();renderNav();render();
+    if(typeof maybeMonthlyBackup==='function')maybeMonthlyBackup();
   } else fail();
   return false;
 }
