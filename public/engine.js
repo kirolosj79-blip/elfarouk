@@ -583,6 +583,7 @@ function applyChrome(){
   document.querySelectorAll('[data-t]').forEach(el=>el.textContent=t(el.getAttribute('data-t')));
   document.getElementById('pageTitle').textContent=t(ROUTE);
   document.getElementById('pageSub').textContent=t(ROUTE+'_sub');
+  const vs=document.getElementById('verStamp');if(vs)vs.textContent='⬤ '+(typeof APP_VERSION!=='undefined'?APP_VERSION:'');
   renderTopbarUser();
 }
 function renderTopbarUser(){
@@ -670,6 +671,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
+const APP_VERSION='v29-11 • 20:55';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -3253,6 +3255,7 @@ function showLogin(){
     <div class="field"><label>${t('password')}</label><input id="li_pass" type="password" autocomplete="current-password"></div>
     <button class="btn btn-primary" style="width:100%;justify-content:center;margin-top:6px" type="submit">${t('login')}</button>
     <div class="login-hint">${cloudConfigured()?'':t('login_hint')}</div>
+    <div style="text-align:center;margin-top:10px;color:var(--brand2);font-weight:800;font-size:12.5px">⬤ ${typeof APP_VERSION!=='undefined'?APP_VERSION:''}</div>
   </form>`;
   document.documentElement.setAttribute('data-theme',THEME);
   document.documentElement.dir=LANG==='ar'?'rtl':'ltr';document.body.dir=document.documentElement.dir;
