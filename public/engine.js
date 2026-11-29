@@ -675,7 +675,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v30 • 21:25';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v32 • 22:40 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -983,10 +983,21 @@ grant execute on function public.app_delete_user(uuid)                          
 -- done ✓
 `;
 
+/* ---- Built-in cloud (Supabase) connection ----
+   Baked into the build so every device/branch auto-connects to the SAME
+   cloud database — no per-device setup. The anon key is the PUBLIC key
+   (safe to ship; row-level security + RPCs protect the data). */
+const BUILTIN_CLOUD={
+  url:'https://useesdkkptlklxdnuspu.supabase.co',
+  key:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVzZWVzZGtrcHRsa2x4ZG51c3B1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM4MTM4NjksImV4cCI6MjEwOTM4OTg2OX0.WNOtLMopZsxFi6Xd870DlzAkegKxF8SXyuJYBETYkcs'
+};
+
 function loadCloudCfg(){
   // 1) env (Vite .env.local → window.FAROUK_ENV) takes priority
   try{const e=window.FAROUK_ENV;if(e&&e.url&&e.key)return {url:String(e.url).replace(/\/$/,''),key:e.key};}catch(x){}
-  // 2) otherwise the in-app setup screen config
+  // 2) built-in connection (baked into the build → works on every device)
+  if(BUILTIN_CLOUD.url&&BUILTIN_CLOUD.key)return {url:BUILTIN_CLOUD.url.replace(/\/$/,''),key:BUILTIN_CLOUD.key};
+  // 3) otherwise the in-app setup screen config
   try{const r=localStorage.getItem(CLOUD_KEY);if(r)return JSON.parse(r);}catch(e){}return null;}
 function saveCloudCfg(cfg){try{localStorage.setItem(CLOUD_KEY,JSON.stringify(cfg));}catch(e){}CLOUD.cfg=cfg;}
 function clearCloudCfg(){try{localStorage.removeItem(CLOUD_KEY);}catch(e){}CLOUD={on:false,sb:null,user:null,cfg:null};}
