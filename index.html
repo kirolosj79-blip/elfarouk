@@ -543,6 +543,9 @@ const DICT = {
   supply_price:{ar:'سعر التوريد',en:'Supply price'},
   supply_prices:{ar:'أسعار التوريد (التكلفة)',en:'Supply (cost) prices'},
   cost_fixed:{ar:'ثابت لحد ما تغيّره',en:'fixed until changed'},
+  supplier_ratio:{ar:'نسبة المورد',en:'Supplier ratio'},
+  per_branch:{ar:'لكل فرع',en:'per branch'},
+  supplier_formula_hint:{ar:'مديونية المورد = الكمية × نسبة المورد × سعر التوريد. مثال: 11,500 × 0.005 × 22.02 = 1,266. النسبة والأسعار بتتغيّر لكل فرع.',en:'Debt = qty × ratio × supply price (per branch).'},
   supply:{ar:'توريد',en:'Supply'},
   payment:{ar:'سداد',en:'Payment'},
   from_below:{ar:'من الجدول تحت',en:'from table below'},
@@ -555,7 +558,7 @@ const DICT = {
   commission_sub:{ar:'حافز هيئة البترول الشهري',en:'Monthly EGPC incentive'},
   channels:{ar:'قنوات التحصيل',en:'Collection Channels'},
   channels_sub:{ar:'بترو أب وأوكتين وبترو باي',en:'PetroApp, Octane & PetroPay'},
-  supplier:{ar:'المورد (أورال)',en:'Supplier (Oral)'},
+  supplier:{ar:'المورد (أولا)',en:'Supplier (Oula)'},
   supplier_sub:{ar:'الوارد × سعر التوريد = مديونية، والمدفوعات والباقي',en:'Supply cost, payments & balance'},
   reports:{ar:'التقارير',en:'Reports'},
   reports_sub:{ar:'تقارير أسبوعية وشهرية وسنوية',en:'Weekly, monthly & yearly reports'},
@@ -1344,6 +1347,7 @@ alter table public.settings add column if not exists ledger_manual    jsonb not 
 alter table public.settings add column if not exists companies        jsonb not null default '[{"id":"bank","name":"بنك"},{"id":"petroapp","name":"بترو أب"},{"id":"octane","name":"أوكتين"},{"id":"petropay","name":"بترو باي"}]';
 alter table public.settings add column if not exists fuels            jsonb not null default '["p92","p95","solar"]';
 alter table public.settings add column if not exists supply_prices    jsonb not null default '{}';
+alter table public.settings add column if not exists supplier_ratio   numeric default 0.005;
 alter table public.settings add column if not exists supplier_name  text default 'أولى إنرجي';
 alter table public.settings add column if not exists supplier_opening numeric default 0;
 
@@ -1513,7 +1517,7 @@ async function cloudLoadAll(user){
   APP.data={};
   visible.forEach(b=>{const d=emptyBranch();const st=setMap[b.id];
     if(st){d.settings={prices:st.prices,commission:st.commission,egpc:st.egpc||undefined,openingStock:st.opening_stock||undefined,
-        channelOpening:st.channel_opening||undefined,companies:(st.companies&&st.companies.length?st.companies:defaultCompanies()),fuels:(st.fuels&&st.fuels.length?st.fuels:undefined),supplyPrices:st.supply_prices||undefined,supplierName:st.supplier_name||'أورال',supplierOpening:st.supplier_opening||''};
+        channelOpening:st.channel_opening||undefined,companies:(st.companies&&st.companies.length?st.companies:defaultCompanies()),fuels:(st.fuels&&st.fuels.length?st.fuels:undefined),supplyPrices:st.supply_prices||undefined,supplierRatio:(st.supplier_ratio!=null?st.supplier_ratio:undefined),supplierName:st.supplier_name||'أولا',supplierOpening:st.supplier_opening||''};
       d.partners=st.partners||[];d.partnerTxns=st.partner_txns||[];
       d.channelManual=st.channel_manual||[];d.supplierEntries=st.supplier_entries||[];d.digitalEntries=st.digital_entries||[];d.ledgerManual=st.ledger_manual||[];}
     APP.data[b.id]=d;});
@@ -1545,7 +1549,7 @@ async function cloudSaveMonthly(branchId,m){try{if(!m._id)m._id=genId();
 async function cloudSaveSettings(branchId,s){try{
   const d=APP.data[branchId]||{};
   await CLOUD.sb.from('settings').upsert({branch_id:branchId,prices:s.prices,commission:s.commission,egpc:s.egpc||null,
-    opening_stock:s.openingStock||null,channel_opening:s.channelOpening||{},companies:s.companies||defaultCompanies(),fuels:s.fuels||branchFuels(),supply_prices:s.supplyPrices||{},supplier_name:s.supplierName||'أورال',
+    opening_stock:s.openingStock||null,channel_opening:s.channelOpening||{},companies:s.companies||defaultCompanies(),fuels:s.fuels||branchFuels(),supply_prices:s.supplyPrices||{},supplier_ratio:(s.supplierRatio!=null&&s.supplierRatio!==''?s.supplierRatio:0.005),supplier_name:s.supplierName||'أولا',
     supplier_opening:n(s.supplierOpening)||0,channel_manual:d.channelManual||[],supplier_entries:d.supplierEntries||[],digital_entries:d.digitalEntries||[],ledger_manual:d.ledgerManual||[],
     partners:d.partners||[],partner_txns:d.partnerTxns||[],updated_at:new Date().toISOString()});
 }catch(e){cloudErr(e);}}
@@ -2394,7 +2398,7 @@ function cloudSettingsDebounced(){if(!CLOUD.on)return;clearTimeout(_setTimer);co
    station = what was collected through it in the shifts, minus
    what the company has actually paid back. Running balance.
 
-   SUPPLIER (المورد / أورال): fuel supplied to the station (from
+   SUPPLIER (المورد / أولا): fuel supplied to the station (from
    the الوارد of the shifts) × a cost price per fuel = debt the
    station owes the supplier, minus payments. Plus net profit.
    ============================================================ */
@@ -2509,14 +2513,15 @@ function saveCompanyPay(){
 }
 function delCompanyPay(date){DB.channelManual=(DB.channelManual||[]).filter(x=>!(x.channel===compSel&&x.date===date));saveAccounts();closeModal();toast(t('deleted'));render();}
 
-/* ---------------- SUPPLIER (أورال) ---------------- */
+/* ---------------- SUPPLIER (أولا) ---------------- */
 let supYM='';
 // supply entries (auto from every shift's incoming) × cost price
+function supplierRatio(){const s=branchSettings();return (s.supplierRatio===undefined||s.supplierRatio==='')?SUPPLY_FACTOR:n(s.supplierRatio);}
 function supplyEntriesAuto(){
-  const sp=supplyPrices();const out=[];
+  const sp=supplyPrices();const out=[];const ratio=supplierRatio();
   (DB.shifts||[]).forEach(s=>{(s.incoming||[]).forEach(e=>{
     const fk=fuelKeyFromType(e.type);const q=n(e.qty);if(!fk||!q)return;
-    const price=n(sp[fk]);const cost=q*SUPPLY_FACTOR*price;
+    const price=n(sp[fk]);const cost=q*ratio*price;
     out.push({date:s.date,inv:e.invoice||'',fk,qty:q,price,plus:cost,minus:0,kind:'supply'});
   });});
   return out;
@@ -2525,7 +2530,7 @@ function supplierPayEntries(){
   return (DB.supplierEntries||[]).filter(e=>e.type==='payment').map(e=>({id:e.id,date:e.date,inv:'',plus:0,minus:n(e.debit),desc:e.desc||t('payment'),kind:'payment'}));
 }
 VIEWS.supplier=function(){
-  const name=branchSettings().supplierName||'أورال';
+  const name=branchSettings().supplierName||'أولا';
   const months=acctMonths((DB.supplierEntries||[]).map(e=>e.date));
   const ym=supYM&&months.includes(supYM)?supYM:'';
   const entries=supplyEntriesAuto().concat(supplierPayEntries());
@@ -2567,14 +2572,16 @@ VIEWS.supplier=function(){
         ${branchFuels().map(f=>`<div class="field"><label>${fuelLbl(f)}</label><input type="number" step="any" value="${sp[f]!=null?sp[f]:''}" oninput="setSupplyPrice('${f}',this.value)"></div>`).join('')}
       </div>
       <div class="form-grid" style="margin-top:8px">
+        <div class="field"><label>${t('supplier_ratio')} <span style="color:var(--txt3);font-size:11px">(${t('per_branch')})</span></label><input type="number" step="any" value="${branchSettings().supplierRatio!=null&&branchSettings().supplierRatio!==''?branchSettings().supplierRatio:0.005}" oninput="setSupplierField('supplierRatio',this.value)"></div>
         <div class="field"><label>${t('supplier_name')}</label><input value="${esc(name)}" oninput="setSupplierField('supplierName',this.value)"></div>
         <div class="field"><label>${t('carried_balance')}</label><input type="number" step="any" value="${branchSettings().supplierOpening||''}" oninput="setSupplierField('supplierOpening',this.value)"></div>
-      </div></div>`;
+      </div>
+      <div class="hint" style="margin-top:6px">${t('supplier_formula_hint')}</div></div>`;
   }
   return h;
 };
 function setSupplyPrice(f,v){supplyPrices()[f]=v===''?'':n(v);saveAccounts();}
-function setSupplierField(k,v){branchSettings()[k]=(k==='supplierOpening'?(v===''?'':n(v)):v);saveAccounts();}
+function setSupplierField(k,v){branchSettings()[k]=((k==='supplierOpening'||k==='supplierRatio')?(v===''?'':n(v)):v);saveAccounts();}
 function supplyPaymentForm(){
   modal(t('add_payment'),
     `<div class="form-grid">
@@ -2603,7 +2610,8 @@ function profitSummary(ym){
     litersSold+=c.L.p80+c.L.p92+c.L.p95+c.L.solar;
   });
   // supplier fee for the period (qty × 5/1000 × supply price)
-  let supplierFee=0;(DB.shifts||[]).filter(s=>match(s.date)).forEach(s=>{(s.incoming||[]).forEach(e=>{const fk=fuelKeyFromType(e.type);if(fk)supplierFee+=n(e.qty)*SUPPLY_FACTOR*n(sp[fk]);});});
+  const ratio=supplierRatio();
+  let supplierFee=0;(DB.shifts||[]).filter(s=>match(s.date)).forEach(s=>{(s.incoming||[]).forEach(e=>{const fk=fuelKeyFromType(e.type);if(fk)supplierFee+=n(e.qty)*ratio*n(sp[fk]);});});
   const revenue=fuelSales+oilSales;            // gross sales handled (for display)
   const net=commEarn+oilSales-exp-supplierFee; // the station keeps commission; pays expenses & supplier fee
   return {fuelSales,oilSales,commEarn,commExtra,exp,supplierFee,revenue,net,litersSold};
