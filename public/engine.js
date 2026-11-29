@@ -238,7 +238,17 @@ const DICT = {
   revenue:{ar:'الإيرادات (مبيعات + عمولة)',en:'Revenue'},
   fuel_cost:{ar:'تكلفة الوقود المباع',en:'Fuel cost (COGS)'},
   net_profit:{ar:'صافي الربح',en:'Net profit'},
-  net_profit_formula:{ar:'صافي الربح = (مبيعات الوقود والزيوت + العمولة) − تكلفة الوقود المباع (لترات مباعة × سعر التوريد) − المصروفات.',en:'Net = sales + commission − fuel cost − expenses.'},
+  net_profit_formula:{ar:'صافي الربح = العمولة + الإضافي + مبيعات الزيوت − المصروفات − مديونية المورد.',en:'Net = commission + extra + oils − expenses − supplier fee.'},
+  digital_entry_only:{ar:'الديجيتال للإدخال فقط — بعد الحفظ المدير العام وحده يقدر يشوفه ويعدّله.',en:'Digital is entry-only — only the super admin can view/edit it after saving.'},
+  pull_from_mech:{ar:'جلب بيانات اليوم من الميكانيكي',en:'Pull day data from mechanical'},
+  pulled_from_mech:{ar:'تم نسخ بيانات اليوم من الميكانيكي — عدّل قراءات الطلمبات فقط',en:'Copied from mechanical — only edit pump readings'},
+  no_mech_day:{ar:'مفيش تقفيل ميكانيكي لنفس التاريخ — اعمله الأول',en:'No mechanical closing for this date yet'},
+  total_liters_sold:{ar:'إجمالي اللترات المباعة',en:'Total liters sold'},
+  comm_extra:{ar:'إضافي على العمولة (اختياري)',en:'Extra on commission (optional)'},
+  comm_earn:{ar:'العمولة المكتسبة',en:'Commission earned'},
+  salary:{ar:'المرتب',en:'Salary'},
+  advances:{ar:'السلف',en:'Advances'},
+  remaining_pay:{ar:'المتبقي للصرف',en:'Remaining to pay'},
   supplier_name:{ar:'اسم المورد',en:'Supplier'},
   carried_balance:{ar:'رصيد مُرحّل',en:'Carried balance'},
   qty_liter:{ar:'الكمية (لتر)',en:'Qty (L)'},
@@ -765,8 +775,9 @@ function login(username,password){
 function logout(){APP.session.userId=null;USER=null;if(typeof CLOUD!=='undefined')CLOUD.on=false;if(!cloudConfigured())saveAPP();showLogin();}
 function isSuper(){return USER&&USER.role==='super';}
 function canAllBranches(){return USER&&(USER.role==='super'||USER.role==='manager_all');} // can switch any branch
-function canDelete(){return USER&&(USER.role==='super'||USER.role==='manager_all');} // can delete shifts/digital days
-function canEdit(){return USER&&(USER.role==='super'||USER.role==='branch'||USER.role==='manager_all');} // super/area/branch edit; entry cannot
+function canDelete(){return isSuper();}                 // only the super admin deletes
+function canEdit(){return isSuper();}                   // only the super admin edits saved data / management
+function canAdd(){return !!USER;}                       // any signed-in user can create a NEW daily closing
 function allowedPages(){return (USER&&USER.role!=='super'&&Array.isArray(USER.pages)&&USER.pages.length)?USER.pages:null;}
 function roleLabel(r){return r==='super'?t('super_admin'):r==='manager_all'?t('manager_all'):r==='entry'?t('data_entry'):t('branch_user');}
 function branchName(id){const b=APP.branches.find(x=>x.id===id);return b?b.name:id;}
@@ -1593,8 +1604,9 @@ VIEWS.reports=function(){
       <div class="field no-print" style="margin:0;min-width:150px"><select onchange="repSumYM=this.value;render()">
         <option value="">${t('all_months')}</option>${months.map(m=>`<option value="${m}" ${m===repSumYM?'selected':''}>${monthLabelAr(m)}</option>`).join('')}</select></div></div>
     <div class="grid kpis">
-      ${kpi(t('revenue'),money(P.revenue),'trending','ic-g')}
-      ${kpi(t('fuel_cost'),money(P.fuelCost),'truck','ic-b')}
+      ${kpi(t('total_liters_sold'),fmt(P.litersSold,0)+' '+t('liter'),'droplet','ic-b')}
+      ${kpi(t('comm_earn'),money(P.commEarn),'award','ic-g')}
+      ${kpi(t('you_owe_supplier'),money(P.supplierFee),'truck','ic-y')}
       ${kpi(t('expenses'),money(P.exp),'card','ic-r')}
       ${kpi(t('net_profit'),money(P.net),'award',P.net<0?'ic-r':'ic-v')}
     </div>
@@ -1895,6 +1907,7 @@ function cloudSettingsDebounced(){if(!CLOUD.on)return;clearTimeout(_setTimer);co
    station owes the supplier, minus payments. Plus net profit.
    ============================================================ */
 function saveAccounts(){saveDB();if(CLOUD.on)cloudSettingsDebounced();}
+const SUPPLY_FACTOR=5/1000;   // debt = qty × 5/1000 × supply price
 function fuelKeyFromType(tp){return tp==='solar'?'solar':tp==='80'?'p80':tp==='92'?'p92':tp==='95'?'p95':null;}
 function supplyPrices(){const s=branchSettings();if(!s.supplyPrices)s.supplyPrices={p80:'',p92:'',p95:'',solar:''};return s.supplyPrices;}
 
@@ -1906,21 +1919,22 @@ function acctMonths(extraDates){
 }
 /* build a running ledger from entries[{date,plus,minus,...}]; when ym given,
    show only that month with the balance carried in from before it */
-function runningLedger(entries,opening,ym){
+function runningLedger(entries,opening,key){
+  // key = '' (all) | 'YYYY-MM' (month) | 'YYYY-MM-DD' (single day) — prefix match
   entries=entries.slice().sort((a,b)=>(a.date||'').localeCompare(b.date||''));
   let run=n(opening),before=n(opening);const rows=[];
   entries.forEach(e=>{
-    const inMonth=!ym||(e.date||'').slice(0,7)===ym;
-    if(ym&&(e.date||'')<ym+'-00')before+=n(e.plus)-n(e.minus);
+    const inFilter=!key||(e.date||'').startsWith(key);
+    if(key&&(e.date||'')<key)before+=n(e.plus)-n(e.minus);
     run+=n(e.plus)-n(e.minus);
-    if(inMonth)rows.push(Object.assign({},e,{bal:run}));
+    if(inFilter)rows.push(Object.assign({},e,{bal:run}));
   });
   const totPlus=rows.reduce((a,r)=>a+n(r.plus),0),totMinus=rows.reduce((a,r)=>a+n(r.minus),0);
-  return {rows,opening:ym?before:n(opening),closing:run,totPlus,totMinus};
+  return {rows,opening:key?before:n(opening),closing:run,totPlus,totMinus};
 }
 
 /* ---------------- COMPANIES ---------------- */
-let compSel=null, compYM='';
+let compSel=null, compYM='', compMode='month', compDay=null;
 function companyCollected(cid){const map={};(DB.shifts||[]).forEach(s=>{const v=n((s.collections||{})[cid]);if(v)map[s.date]=(map[s.date]||0)+v;});return map;}
 function companyEntries(cid){
   const col=companyCollected(cid);
@@ -1935,16 +1949,23 @@ VIEWS.companies=function(){
   if(!compSel||!comps.find(c=>c.id===compSel))compSel=comps[0]?comps[0].id:'bank';
   const months=acctMonths((DB.channelManual||[]).map(m=>m.date));
   const ym=compYM&&months.includes(compYM)?compYM:'';
+  if(!compDay)compDay=new Date().toISOString().slice(0,10);
+  const key=compMode==='day'?compDay:ym;
   const opening=n((branchSettings().channelOpening||{})[compSel]);
-  const L=runningLedger(companyEntries(compSel),opening,ym);
+  const L=runningLedger(companyEntries(compSel),opening,key);
   const coName=(comps.find(c=>c.id===compSel)||{}).name||'';
-  let h=printHead(t('companies')+' — '+coName+(ym?(' · '+monthLabelAr(ym)):''));
+  let h=printHead(t('companies')+' — '+coName+(compMode==='day'?(' · '+fmtDate(compDay)):(ym?(' · '+monthLabelAr(ym)):'')));
   h+=`<div class="note no-print" style="margin-bottom:14px">${icon('card')}<div>${t('companies_acc_note')}</div></div>`;
   h+=`<div class="seg no-print" style="margin-bottom:14px">
     ${comps.map(c=>`<button class="${compSel===c.id?'on':''}" onclick="compSel='${c.id}';render()">${esc(c.name)}</button>`).join('')}</div>`;
+  h+=`<div class="seg no-print" style="margin-bottom:12px">
+    <button class="${compMode!=='day'?'on':''}" onclick="compMode='month';render()">${t('month_total')}</button>
+    <button class="${compMode==='day'?'on':''}" onclick="compMode='day';render()">${t('daily_mode')}</button></div>`;
   h+=`<div class="toolbar no-print">
-    <div class="field" style="margin:0;min-width:160px"><select onchange="compYM=this.value;render()">
-      <option value="">${t('all_months')}</option>${months.map(m=>`<option value="${m}" ${m===ym?'selected':''}>${monthLabelAr(m)}</option>`).join('')}</select></div>
+    ${compMode==='day'
+      ?`<div class="field" style="margin:0"><input type="date" value="${esc(compDay)}" oninput="compDay=this.value;render()"></div>`
+      :`<div class="field" style="margin:0;min-width:160px"><select onchange="compYM=this.value;render()">
+      <option value="">${t('all_months')}</option>${months.map(m=>`<option value="${m}" ${m===ym?'selected':''}>${monthLabelAr(m)}</option>`).join('')}</select></div>`}
     <span class="spacer"></span>
     ${canEdit()?`<button class="btn btn-primary" onclick="editCompanyPay()">${icon('card')} ${t('company_paid')}</button>`:''}
     <button class="btn" onclick="window.print()">${t('print')}</button></div>`;
@@ -2003,7 +2024,7 @@ function supplyEntriesAuto(){
   const sp=supplyPrices();const out=[];
   (DB.shifts||[]).forEach(s=>{(s.incoming||[]).forEach(e=>{
     const fk=fuelKeyFromType(e.type);const q=n(e.qty);if(!fk||!q)return;
-    const price=n(sp[fk]);const cost=q*price;
+    const price=n(sp[fk]);const cost=q*SUPPLY_FACTOR*price;
     out.push({date:s.date,inv:e.invoice||'',fk,qty:q,price,plus:cost,minus:0,kind:'supply'});
   });});
   return out;
@@ -2084,14 +2105,16 @@ function delSupplier(id){if(!canDelete())return;if(!confirm(t('confirm_del')))re
 function profitSummary(ym){
   const match=d=>!ym||(d||'').slice(0,7)===ym;
   const sp=supplyPrices();
-  let fuelSales=0,oilSales=0,comm=0,exp=0,fuelCost=0;
+  let fuelSales=0,oilSales=0,commEarn=0,commExtra=0,exp=0,litersSold=0;
   (DB.shifts||[]).filter(s=>match(s.date)).forEach(s=>{const c=computeShift(s);
-    fuelSales+=c.amt.p80+c.amt.p92+c.amt.p95+c.amt.solar;oilSales+=c.oils;comm+=c.commTotal;exp+=c.expTotal;
-    ['p80','p92','p95','solar'].forEach(f=>{fuelCost+=c.L[f]*n(sp[f]);});
+    fuelSales+=c.amt.p80+c.amt.p92+c.amt.p95+c.amt.solar;oilSales+=c.oils;commEarn+=c.commTotal;commExtra+=n(s.commExtra);exp+=c.expTotal;
+    litersSold+=c.L.p80+c.L.p92+c.L.p95+c.L.solar;
   });
-  const revenue=fuelSales+oilSales+comm;
-  const net=revenue-fuelCost-exp;
-  return {fuelSales,oilSales,comm,exp,fuelCost,revenue,net};
+  // supplier fee for the period (qty × 5/1000 × supply price)
+  let supplierFee=0;(DB.shifts||[]).filter(s=>match(s.date)).forEach(s=>{(s.incoming||[]).forEach(e=>{const fk=fuelKeyFromType(e.type);if(fk)supplierFee+=n(e.qty)*SUPPLY_FACTOR*n(sp[fk]);});});
+  const revenue=fuelSales+oilSales;            // gross sales handled (for display)
+  const net=commEarn+oilSales-exp-supplierFee; // the station keeps commission; pays expenses & supplier fee
+  return {fuelSales,oilSales,commEarn,commExtra,exp,supplierFee,revenue,net,litersSold};
 }
 
 /* ============================================================
@@ -2143,7 +2166,7 @@ function newShift(kind){
     collTimes:emptyCollections(),
     handover:carriedHandover(kind),
     expenses:[{label:'',amount:'',time:'',partnerId:''}],
-    prevCash:'',deposit:'',withdraw:'',bankDeposit:'',
+    prevCash:'',deposit:'',withdraw:'',bankDeposit:'',commExtra:'',
     commission:JSON.parse(JSON.stringify(st.commission)),
     incoming:[{type:'95',qty:'',invoice:'',note:''},{type:'92',qty:'',invoice:'',note:''},{type:'solar',qty:'',invoice:'',note:''}]};
 }
@@ -2188,7 +2211,8 @@ function computeShift(s){
   const cashInHand=afterMoves-n(s.bankDeposit);
   const commB=(L.p80+L.p92+L.p95)*n((s.commission||{}).benzeneRate);   // all benzene grades
   const commS=L.solar*n((s.commission||{}).solarRate);
-  return {G,L,calibTot,amt,oils,salesTotal,col,colTotal,expTotal,netCash,treasury,afterMoves,cashInHand,commB,commS,commTotal:commB+commS};
+  const commExtra=n(s.commExtra);
+  return {G,L,calibTot,amt,oils,salesTotal,col,colTotal,expTotal,netCash,treasury,afterMoves,cashInHand,commB,commS,commExtra,commTotal:commB+commS+commExtra};
 }
 // total net liters for a kind on a given date (digital-vs-mechanical compare)
 function litersFor(kind,date){
@@ -2214,6 +2238,9 @@ function shiftListView(kind){
     <span class="pill">${icon('truck')} ${esc(branchName(APP.active.branch))}</span>
     <span class="spacer"></span>${sh.length?`<button class="btn" onclick="exportCSV('shifts')">${t('export_csv')}</button>`:''}</div>`;
   h+=`<div class="note no-print" style="margin-bottom:16px">${icon('file')}<div>${t('assumption_note')}</div></div>`;
+  // digital closings are hidden from everyone except the super admin (data-entry can only ADD)
+  if(kind==='digital'&&!isSuper())
+    return h+`<div class="card"><div class="empty">${icon('file')}<div>${t('digital_entry_only')}</div></div></div>`;
   if(!sh.length)return h+`<div class="card"><div class="empty">${icon('clock')}<div>${t('no_shifts')}</div></div></div>`;
   h+=`<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(330px,1fr))">`;
   sh.slice().reverse().forEach(s=>{
@@ -2290,8 +2317,14 @@ function renderShiftForm(){
     <button class="btn btn-ghost" onclick="go('${backRoute}')">← ${kindLabel}</button>
     <span class="pill" style="font-weight:800">${kindLabel}</span>
     <span class="spacer"></span>
+    ${s.kind==='digital'?`<button class="btn" onclick="pullFromMech()">${icon('truck')} ${t('pull_from_mech')}</button>`:''}
     <button class="btn" onclick="saveShift2(false)">${t('save')}</button>
     <button class="btn btn-primary" onclick="saveShift2(true)">${icon('file')} ${t('save_print')}</button></div>`;
+  const cTot=computeShift(s);
+  h+=`<div class="grid kpis" style="margin-bottom:12px">
+    ${kpi(t('total_liters_sold'),fmt(cTot.L.p80+cTot.L.p92+cTot.L.p95+cTot.L.solar,0)+' '+t('liter'),'droplet','ic-b')}
+    ${kpi(t('shift_total'),money(cTot.salesTotal),'trending','ic-g')}
+  </div>`;
   h+=`<div class="card card-pad" style="margin-bottom:16px"><div class="form-grid">
     <div class="field"><label>${t('shift_date')}</label><input type="date" value="${esc(s.date)}" oninput="shSet('date',this.value)"></div>
     <div class="field"><label>${t('shift_name')}</label><input value="${esc(s.lead)}" oninput="shSet('lead',this.value)"></div>
@@ -2351,6 +2384,7 @@ function renderShiftForm(){
             <td class="ro"><span id="c_commB" class="calc">0</span></td></tr>
         <tr><td class="lbl">${t('comm_solar')}</td><td>${numCell('commission.solarRate',s.commission.solarRate,{disabled:!isSuper()})}</td>
             <td class="ro"><span id="c_commS" class="calc">0</span></td></tr>
+        <tr><td class="lbl">${t('comm_extra')}</td><td colspan="2">${numCell('commExtra',s.commExtra)}</td></tr>
         <tr><td class="lbl calc">${t('total')}</td><td colspan="2" class="ro"><span id="c_commT" class="calc">0</span></td></tr>
       </tbody></table>
 
@@ -2468,6 +2502,20 @@ function shRecalc(){
   set('c_col',c.colTotal);set('c_col2',c.colTotal);set('c_exp',c.expTotal);set('c_exp2',c.expTotal);
   set('c_sales',c.salesTotal);set('c_net',c.netCash);set('c_treasury',c.treasury);set('c_cash',c.cashInHand);
   set('c_commB',c.commB);set('c_commS',c.commS);set('c_commT',c.commTotal);
+}
+// digital closing: pull all non-pump data from the mechanical closing of the same date
+function pullFromMech(){
+  const s=window._sh;const date=s.date;
+  const m=(DB.shifts||[]).find(x=>x.date===date);
+  if(!m){toast(t('no_mech_day'),'err');return;}
+  const cp=k=>JSON.parse(JSON.stringify(m[k]));
+  s.lead=m.lead; s.prices=cp('prices'); s.commission=cp('commission');
+  s.collections=cp('collections'); s.collTimes=cp('collTimes');
+  s.expenses=cp('expenses'); s.oilLines=cp('oilLines');
+  s.prevCash=m.prevCash; s.deposit=m.deposit; s.withdraw=m.withdraw; s.bankDeposit=m.bankDeposit;
+  s.handover=cp('handover'); s.incoming=cp('incoming');
+  // keep digital pump readings (the only real difference)
+  toast(t('pulled_from_mech'));reRenderForm();
 }
 function saveShift2(thenPrint){
   const s=window._sh;const kind=s.kind||'mech';const store=shiftStore(kind);
@@ -2679,12 +2727,12 @@ function aggregateMonth(ym){
   const shifts=(DB.shifts||[]).filter(s=>(s.date||'').slice(0,7)===ym);
   const A={ym,count:shifts.length,L:{p80:0,p92:0,p95:0,solar:0},amt:{p80:0,p92:0,p95:0,solar:0},oils:0,
     col:{bank:0,petroapp:0,octane:0,petropay:0},colTotal:0,expTotal:0,commB:0,commS:0,
-    salesTotal:0,netCash:0,deposits:0,incoming:{p80:0,p92:0,p95:0,solar:0},expMap:{},expDetail:{}};
+    salesTotal:0,netCash:0,deposits:0,commExtra:0,incoming:{p80:0,p92:0,p95:0,solar:0},expMap:{},expDetail:{}};
   shifts.forEach(s=>{
     const c=computeShift(s);
     ['p80','p92','p95','solar'].forEach(f=>{A.L[f]+=c.L[f];A.amt[f]+=c.amt[f];});
     A.oils+=c.oils;A.salesTotal+=c.salesTotal;A.colTotal+=c.colTotal;A.expTotal+=c.expTotal;
-    A.commB+=c.commB;A.commS+=c.commS;A.netCash+=c.netCash;A.deposits+=n(s.bankDeposit);
+    A.commB+=c.commB;A.commS+=c.commS;A.commExtra+=n(s.commExtra);A.netCash+=c.netCash;A.deposits+=n(s.bankDeposit);
     ['bank','petroapp','octane','petropay'].forEach(k=>A.col[k]+=n((s.collections||{})[k]));
     (s.expenses||[]).forEach(e=>{if(e.label||e.amount){
       const band=e.partnerId?(((DB.partners||[]).find(x=>x.id===e.partnerId)||{}).name||e.label):e.label;
@@ -2755,7 +2803,9 @@ function monthAutoSheet(A){
       <table class="pp"><tr><th>${t('amount')}</th><th>${t('comm_rate')}</th><th>${t('liters_sold')}</th><th>${t('comm_per_liter')}</th></tr>
         <tr><td>${money0(A.commB)}</td><td></td><td>${money0(A.L.p80+A.L.p92+A.L.p95)}</td><td class="h">${t('comm_benzene')}</td></tr>
         <tr><td>${money0(A.commS)}</td><td></td><td>${money0(A.L.solar)}</td><td class="h">${t('comm_solar')}</td></tr>
-        <tr><td class="b">${money0(A.commB+A.commS)}</td><td colspan="3" class="h">${t('total')}</td></tr></table>
+        ${A.commExtra?`<tr><td>${money0(A.commExtra)}</td><td colspan="2"></td><td class="h">${t('comm_extra')}</td></tr>`:''}
+        <tr><td class="b">${money0(A.commB+A.commS+A.commExtra)}</td><td colspan="3" class="h">${t('total')}</td></tr></table>
+      <table class="pp"><tr><td class="b">${money0(A.L.p80+A.L.p92+A.L.p95+A.L.solar)}</td><td class="h">${t('total_liters_sold')}</td></tr></table>
       <table class="pp"><tr><th>${t('amount')} (${t('liter')})</th><th>${t('incoming')}</th></tr>
         ${A.incoming.p80?`<tr><td>${money0(A.incoming.p80)}</td><td class="h">80</td></tr>`:''}
         <tr><td>${money0(A.incoming.p92)}</td><td class="h">92</td></tr>
@@ -2931,14 +2981,15 @@ VIEWS.partners=function(){
   const totTake=sum(sumRows,r=>r.b.take),totRepay=sum(sumRows,r=>r.b.repay),totBal=sum(sumRows,r=>r.b.balance);
   h+=printHead(t('partners')+(ym?(' — '+monthLabelAr(ym)):''));
   h+=`<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>${ym?(t('taken')+' — '+monthLabelAr(ym)):t('partners')}</h3></div>
-    <div class="tbl-wrap"><table><thead><tr><th>${t('person')}</th><th class="t-num">${t('taken')}</th>
-    <th class="t-num">${t('repaid')}</th><th class="t-num">${t('balance_due')}</th><th class="no-print"></th></tr></thead><tbody>
-    ${sumRows.map(({p,b})=>`<tr><td class="h">${esc(p.name)}</td>
+    <div class="tbl-wrap"><table><thead><tr><th>${t('person')}</th><th class="t-num">${t('salary')}</th><th class="t-num">${t('advances')}</th>
+    <th class="t-num">${t('repaid')}</th><th class="t-num">${t('remaining_pay')}</th><th class="no-print"></th></tr></thead><tbody>
+    ${sumRows.map(({p,b})=>{const rem=n(p.salary)-b.balance;return `<tr><td class="h">${esc(p.name)}</td>
+      <td class="t-num num">${money(n(p.salary))}</td>
       <td class="t-num num neg">${money(b.take)}</td><td class="t-num num pos">${money(b.repay)}</td>
-      <td class="t-num num" style="font-weight:700;color:${b.balance>0?'var(--red)':'var(--green)'}">${money(b.balance)}</td>
-      <td class="no-print"><button class="btn btn-sm btn-ghost" onclick="openPartner('${p.id}')">${t('open_account')} →</button></td></tr>`).join('')}
-    </tbody><tfoot><tr><td>${t('total')}</td><td class="t-num num">${money(totTake)}</td>
-    <td class="t-num num">${money(totRepay)}</td><td class="t-num num">${money(totBal)}</td><td class="no-print"></td></tr></tfoot></table></div></div>`;
+      <td class="t-num num" style="font-weight:700;color:${rem<0?'var(--red)':'var(--green)'}">${money(rem)}</td>
+      <td class="no-print"><button class="btn btn-sm btn-ghost" onclick="openPartner('${p.id}')">${t('open_account')} →</button></td></tr>`;}).join('')}
+    </tbody><tfoot><tr><td>${t('total')}</td><td class="t-num num">${money(sum(ps,p=>n(p.salary)))}</td><td class="t-num num">${money(totTake)}</td>
+    <td class="t-num num">${money(totRepay)}</td><td class="t-num num">${money(sum(ps,p=>n(p.salary))-totBal)}</td><td class="no-print"></td></tr></tfoot></table></div></div>`;
   // cards (overall balance, not month-filtered)
   h+=`<div class="grid no-print" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">`;
   ps.forEach(p=>{const b=partnerBalance(p.id);const bm=partnerBalance(p.id,ym);
@@ -2952,24 +3003,28 @@ VIEWS.partners=function(){
         <div style="font-size:11.5px;color:var(--txt2);font-weight:600">${t('balance_due')}</div>
         <div class="num" style="font-size:24px;font-weight:800;color:${b.balance>0?'var(--red)':'var(--green)'}">${money(b.balance)}</div></div>
       <table style="font-size:12.5px;width:100%">
-        <tr><td style="border:none;padding:3px 0">${t('taken')}${ym?(' ('+monthLabelAr(ym)+')'):''}</td><td class="t-num num" style="border:none;padding:3px 0">${money(ym?bm.take:b.take)}</td></tr>
-        <tr><td style="border:none;padding:3px 0">${t('repaid')}</td><td class="t-num num" style="border:none;padding:3px 0">${money(b.repay)}</td></tr></table>
+        <tr><td style="border:none;padding:3px 0">${t('salary')}</td><td class="t-num num" style="border:none;padding:3px 0">${money(n(p.salary))}</td></tr>
+        <tr><td style="border:none;padding:3px 0">${t('advances')}${ym?(' ('+monthLabelAr(ym)+')'):''}</td><td class="t-num num" style="border:none;padding:3px 0">${money(ym?bm.take:b.take)}</td></tr>
+        <tr><td style="border:none;padding:3px 0">${t('repaid')}</td><td class="t-num num" style="border:none;padding:3px 0">${money(b.repay)}</td></tr>
+        <tr><td style="border:none;padding:3px 0;font-weight:700">${t('remaining_pay')}</td><td class="t-num num" style="border:none;padding:3px 0;font-weight:700;color:${(n(p.salary)-b.balance)<0?'var(--red)':'var(--green)'}">${money(n(p.salary)-b.balance)}</td></tr></table>
       <button class="btn no-print" style="width:100%;justify-content:center;margin-top:12px" onclick="openPartner('${p.id}')">${t('open_account')} →</button></div>`;
   });
   return h+`</div>`;
 };
 function openPartner(pid){partnerOpen=pid;render();}
 function editPartner(id){
-  const p=id?(DB.partners||[]).find(x=>x.id===id):{name:''};
+  const p=id?(DB.partners||[]).find(x=>x.id===id):{name:'',salary:''};
   modal(id?t('edit'):t('add_partner'),
-    `<div class="field"><label>${t('person')}</label><input id="pr_name" value="${esc(p.name||'')}" autofocus></div>`,
+    `<div class="field"><label>${t('person')}</label><input id="pr_name" value="${esc(p.name||'')}" autofocus></div>
+     <div class="field"><label>${t('salary')}</label><input id="pr_salary" type="number" step="any" value="${p.salary!=null?p.salary:''}"></div>`,
     `<button class="btn btn-ghost" onclick="closeModal()">${t('cancel')}</button>
      <button class="btn btn-primary" onclick="savePartner(${id?`'${id}'`:'null'})">${t('save')}</button>`);
 }
 function savePartner(id){
   const name=document.getElementById('pr_name').value.trim();if(!name){toast(t('person')+' ?','err');return;}
-  if(id){const p=DB.partners.find(x=>x.id===id);if(p)p.name=name;}
-  else DB.partners.push({id:genId(),name});
+  const salary=n(document.getElementById('pr_salary').value);
+  if(id){const p=DB.partners.find(x=>x.id===id);if(p){p.name=name;p.salary=salary;}}
+  else DB.partners.push({id:genId(),name,salary});
   saveDB();if(CLOUD.on)cloudSaveSettings(APP.active.branch,branchSettings());closeModal();toast(t('saved'));render();
 }
 function delPartner(id){if(!canDelete())return;if(!confirm(t('confirm_del')))return;
