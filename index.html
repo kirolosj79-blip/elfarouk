@@ -407,7 +407,8 @@ body{background:var(--bg)}
 
 /* ====== MOBILE (must stay last to win source-order) ====== */
 @media(max-width:860px){
-  #app{grid-template-columns:1fr!important}
+  #app{grid-template-columns:1fr!important;z-index:auto!important}  /* drop #app stacking context so the drawer sits ABOVE the backdrop (taps work) */
+  .backdrop{z-index:40!important}
   body .sidebar{position:fixed!important;top:0!important;bottom:0!important;height:100vh!important;
     width:min(286px,85vw)!important;z-index:95!important;transition:transform .25s ease!important}
   /* RTL: panel anchored right, hidden to the right */
@@ -956,7 +957,12 @@ const DICT = {
   add_oil_line:{ar:'إضافة صنف',en:'Add line'},
   oils_total:{ar:'إجمالي الزيوت',en:'Oils total'},
   // partners / staff accounts
-  partners:{ar:'حسابات الموظفين',en:'Staff Accounts'},
+  partners:{ar:'المرتبات والموظفين',en:'Salaries & Staff'},
+  exp_person:{ar:'الموظف (مرتبات)',en:'Employee (salary)'},
+  mgr_users_note:{ar:'تقدر تضيف وتعدّل حسابات الموظفين العاديين بس — حساب المدير العام والمدير الإقليمي مش هيظهرلك فيهم تعديل.',en:'You can add/edit ordinary accounts only — super admin and area-manager accounts are read-only to you.'},
+  can_make_users:{ar:'يقدر يعمل حسابات',en:'Can make accounts'},
+  no_perm:{ar:'مش مسموح بالصلاحية دي',en:'Not permitted'},
+  add_from_salaries:{ar:'— ضيف موظفين من صفحة المرتبات —',en:'— add staff in Salaries page —'},
   partners_sub:{ar:'سلف ومسحوبات الموظفين والشركاء — كل واحد وحسابه',en:'Staff & partner advances — an account per person'},
   add_partner:{ar:'موظف / شريك جديد',en:'New person'},
   person:{ar:'الاسم',en:'Name'},
@@ -1081,7 +1087,11 @@ function renderNav(){
   let h='';
   const allow=allowedPages();
   NAV.forEach(sec=>{
-    const items=sec.items.filter(([key])=>!(SUPER_ONLY.includes(key)&&!isSuper()) && (!allow||allow.includes(key)));
+    const items=sec.items.filter(([key])=>{
+      if(key==='users')return canManageUsers();                 // Users page shows for super OR anyone granted the Users permission
+      if(SUPER_ONLY.includes(key)&&!isSuper())return false;
+      return (!allow||allow.includes(key));
+    });
     if(!items.length)return;
     h+=`<div class="nav-group">${t(sec.g)}</div>`;
     items.forEach(([key,ic])=>{
@@ -1091,7 +1101,7 @@ function renderNav(){
   document.getElementById('nav').innerHTML=h;
 }
 
-function go(route){const allow=allowedPages();if(allow&&!allow.includes(route)&&!(route==='users'&&isSuper()))route=firstAllowedRoute();
+function go(route){const allow=allowedPages();if(allow&&!allow.includes(route)&&!(route==='users'&&canManageUsers()))route=firstAllowedRoute();
   ROUTE=route;location.hash=route;renderNav();render();toggleMenu(false);
   document.getElementById('view').scrollTop=0;}
 
@@ -1197,7 +1207,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v34 • 23:05 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v36 • 18:40 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -1309,6 +1319,7 @@ function canAllBranches(){return USER&&(USER.role==='super'||USER.role==='manage
 function canDelete(){return isSuper();}                 // only the super admin deletes
 function canEdit(){return isSuper();}                   // only the super admin edits saved data / management
 function canAdd(){return !!USER;}                       // any signed-in user can create a NEW daily closing
+function canManageUsers(){return isSuper()||!!(USER&&Array.isArray(USER.pages)&&USER.pages.includes('users'));} // super, OR a user granted the "Users" permission, can create accounts
 function allowedPages(){return (USER&&USER.role!=='super'&&Array.isArray(USER.pages)&&USER.pages.length)?USER.pages:null;}
 function roleLabel(r){return r==='super'?t('super_admin'):r==='manager_all'?t('manager_all'):r==='entry'?t('data_entry'):t('branch_user');}
 function branchName(id){const b=APP.branches.find(x=>x.id===id);return b?b.name:id;}
@@ -1577,7 +1588,7 @@ async function cloudLoadAll(user){
     const {data:imgs}=await sb.from('images').select('*').in('branch_id',ids);
     (imgs||[]).forEach(r=>{const d=APP.data[r.branch_id];if(d)d.images.push({_id:r.id,name:r.name,data:r.data,date:(r.created_at||'').slice(0,10)});});
   }
-  if(user.role==='super'){
+  if(user.role==='super'||(user.pages&&user.pages.includes('users'))){
     const {data:us}=await sb.rpc('app_list_users');
     APP.users=(us||[]).map(u=>({id:u.id,username:u.username,password:u.password,role:u.role,branchId:u.branch_id,name:u.name,pages:u.pages||null}));
   } else APP.users=[];
@@ -3114,7 +3125,7 @@ function renderShiftForm(){
       </tbody></table>
 
       <div class="form-sec">${t('expenses')} <button class="btn btn-sm no-print" onclick="shAddExp()">${t('add_expense')}</button></div>
-      <table class="form-tbl"><thead><tr><th>${t('expense_line')}</th><th>${t('amount')}</th><th>${t('account')}</th><th>${t('delivery_time')}</th><th class="no-print"></th></tr></thead>
+      <table class="form-tbl"><thead><tr><th>${t('expense_line')}</th><th>${t('amount')}</th><th>${t('exp_person')}</th><th>${t('delivery_time')}</th><th class="no-print"></th></tr></thead>
       <tbody id="expBody">${s.expenses.map((e,i)=>expRow(e,i)).join('')}
         <tr><td class="lbl calc">${t('exp_total')}</td><td class="ro"><span id="c_exp" class="calc">0</span></td><td></td><td></td><td class="no-print"></td></tr>
       </tbody></table>
@@ -3170,7 +3181,8 @@ function partnerSelect(i,pid){
   const ps=DB.partners||[];
   return `<select class="side-in" style="text-align:center" onchange="shSet('expenses.${i}.partnerId',this.value)">
     <option value="">${t('none')}</option>
-    ${ps.map(x=>`<option value="${x.id}" ${pid===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select>`;
+    ${ps.map(x=>`<option value="${x.id}" ${pid===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}
+    ${!ps.length?`<option value="" disabled>${t('add_from_salaries')}</option>`:''}</select>`;
 }
 function expRow(e,i){return `<tr><td><input class="side-in" style="text-align:start" value="${esc(e.label||'')}" oninput="shSet('expenses.${i}.label',this.value)"></td>
   <td>${numCell(`expenses.${i}.amount`,e.amount)}</td>
@@ -4019,25 +4031,31 @@ async function doLogin(e){
 }
 
 /* ---------------- USERS (super admin only) ---------------- */
+// a non-super manager (granted the Users permission) may manage ordinary accounts, but NOT super/area-manager accounts
+function canTouchUser(u){return isSuper()||(u.role!=='super'&&u.role!=='manager_all');}
 VIEWS.users=function(){
-  if(!isSuper())return `<div class="card"><div class="empty">${t('no_data')}</div></div>`;
+  if(!canManageUsers())return `<div class="card"><div class="empty">${t('no_data')}</div></div>`;
   let h=`<div class="toolbar no-print"><button class="btn btn-primary" onclick="editUser(null)">${icon('users')} ${t('add_user')}</button></div>`;
+  if(!isSuper())h+=`<div class="note no-print" style="margin-bottom:14px;border-inline-start-color:var(--amber)">${icon('file')}<div>${t('mgr_users_note')}</div></div>`;
   h+=`<div class="card"><div class="tbl-wrap"><table><thead><tr>
     <th>${t('full_name')}</th><th>${t('username')}</th><th>${t('password')}</th><th>${t('role')}</th><th>${t('branch')}</th><th class="no-print"></th></tr></thead><tbody>
     ${APP.users.map(u=>`<tr><td>${esc(u.name||'—')}</td><td class="num">${esc(u.username)}</td>
       <td class="num">${'•'.repeat(Math.min(8,(u.password||'').length))}</td>
       <td><span class="role-badge">${roleLabel(u.role)}</span></td>
-      <td>${(u.role==='super'||u.role==='manager_all')?t('all_branches'):esc(branchName(u.branchId))}${(Array.isArray(u.pages)&&u.pages.length)?` <span class="badge">${u.pages.length} صفحة</span>`:''}</td>
-      <td class="no-print"><button class="btn btn-sm btn-ghost" onclick="editUser('${u.id}')">${t('edit')}</button>
-      ${(u.id===(USER&&USER.id))?'':`<button class="btn btn-sm btn-ghost btn-danger" onclick="rmUser('${u.id}')">${t('del')}</button>`}</td></tr>`).join('')}
+      <td>${(u.role==='super'||u.role==='manager_all')?t('all_branches'):esc(branchName(u.branchId))}${(Array.isArray(u.pages)&&u.pages.length)?` <span class="badge">${u.pages.filter(x=>x!=='users').length} صفحة</span>`:''}${(Array.isArray(u.pages)&&u.pages.includes('users'))?` <span class="badge" style="background:var(--greenbg);color:var(--green)">${t('can_make_users')}</span>`:''}</td>
+      <td class="no-print">${canTouchUser(u)?`<button class="btn btn-sm btn-ghost" onclick="editUser('${u.id}')">${t('edit')}</button>`:''}
+      ${(u.id===(USER&&USER.id)||!canTouchUser(u))?'':`<button class="btn btn-sm btn-ghost btn-danger" onclick="rmUser('${u.id}')">${t('del')}</button>`}</td></tr>`).join('')}
     </tbody></table></div></div>`;
   h+=`<div class="note no-print" style="margin-top:16px">${icon('file')}<div>${t('disclaimer')}</div></div>`;
   return h;
 };
-const PAGE_LIST=[['dashboard'],['inventory'],['shifts'],['shifts_digital'],['digital_mech'],['income_expense'],['monthly'],['companies'],['supplier'],['partners'],['reports']];
+const PAGE_LIST=[['dashboard'],['inventory'],['shifts'],['shifts_digital'],['digital_mech'],['income_expense'],['monthly'],['companies'],['supplier'],['partners'],['reports'],['users']];
 function editUser(id){
   const u=id?APP.users.find(x=>x.id===id):{name:'',username:'',password:'',role:'branch',branchId:'b1',pages:null};
+  const sup=isSuper();
+  if(id&&!canTouchUser(u)){toast(t('no_perm'),'err');return;}   // a manager can't edit a super / area-manager account
   const pages=Array.isArray(u.pages)?u.pages:null;
+  const pageList=sup?PAGE_LIST:PAGE_LIST.filter(([k])=>k!=='users');   // only super can grant the "create accounts" permission
   const body=`<div class="field"><label>${t('full_name')}</label><input id="u_name" value="${esc(u.name||'')}"></div>
     <div class="form-grid">
     <div class="field"><label>${t('username')}</label><input id="u_user" value="${esc(u.username||'')}"></div>
@@ -4047,8 +4065,8 @@ function editUser(id){
     <div class="field"><label>${t('role')}</label><select id="u_role" onchange="uRoleChange(this.value)">
       <option value="branch" ${u.role==='branch'?'selected':''}>${t('branch_user')}</option>
       <option value="entry" ${u.role==='entry'?'selected':''}>${t('data_entry')}</option>
-      <option value="manager_all" ${u.role==='manager_all'?'selected':''}>${t('manager_all')}</option>
-      <option value="super" ${u.role==='super'?'selected':''}>${t('super_admin')}</option></select></div>
+      ${sup?`<option value="manager_all" ${u.role==='manager_all'?'selected':''}>${t('manager_all')}</option>
+      <option value="super" ${u.role==='super'?'selected':''}>${t('super_admin')}</option>`:''}</select></div>
     <div class="field" id="u_branch_wrap" style="${(u.role==='super'||u.role==='manager_all')?'display:none':''}"><label>${t('branch')}</label>
       <select id="u_branch">${APP.branches.map(b=>`<option value="${b.id}" ${b.id===u.branchId?'selected':''}>${esc(b.name)}</option>`).join('')}</select></div>
     </div>
@@ -4058,8 +4076,8 @@ function editUser(id){
       <div class="field" style="margin-bottom:6px"><label>${t('allowed_pages')}</label>
         <div class="hint" style="margin-bottom:8px">${t('all_pages')} — سيب الكل فاضي = كل الصفحات</div>
         <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px 12px">
-        ${PAGE_LIST.map(([k])=>`<label style="display:flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px;cursor:pointer">
-          <input type="checkbox" class="u_page" value="${k}" ${pages&&pages.includes(k)?'checked':''} style="width:auto"> ${t(k)}</label>`).join('')}
+        ${pageList.map(([k])=>`<label style="display:flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px;cursor:pointer${k==='users'?';color:var(--brand2)':''}">
+          <input type="checkbox" class="u_page" value="${k}" ${pages&&pages.includes(k)?'checked':''} style="width:auto"> ${t(k)}${k==='users'?' ✚':''}</label>`).join('')}
         </div></div>
     </div>
     <div class="note" style="border-inline-start-color:var(--amber)">${icon('file')}<div>${t('entry_hint')}</div></div>`;
@@ -4073,8 +4091,14 @@ function uRoleChange(v){
 }
 function saveUser(id){
   const g=x=>document.getElementById(x).value;
-  const role=g('u_role');
-  const pages=role==='super'?null:Array.from(document.querySelectorAll('.u_page:checked')).map(c=>c.value);
+  let role=g('u_role');
+  let pages=role==='super'?null:Array.from(document.querySelectorAll('.u_page:checked')).map(c=>c.value);
+  if(!isSuper()){                                   // a manager can only create ordinary accounts, never supers/area-managers or account-makers
+    if(role!=='branch'&&role!=='entry')role='entry';
+    pages=(pages||[]).filter(k=>k!=='users');
+    const tgt=id&&APP.users.find(x=>x.id===id);
+    if(tgt&&!canTouchUser(tgt)){toast(t('no_perm'),'err');return;}
+  }
   const rec={name:g('u_name'),username:g('u_user').trim(),password:g('u_pass'),role,
     branchId:(role==='super'||role==='manager_all')?null:g('u_branch'), pages:(pages&&pages.length)?pages:null};
   if(!rec.username||!rec.password){toast(t('login_err'),'err');return;}
@@ -4090,7 +4114,7 @@ function saveUser(id){
   if(id)updateUser(id,rec);else addUser(rec);
   closeModal();toast(t('saved'));render();
 }
-function rmUser(id){if(!confirm(t('confirm_del')))return;
+function rmUser(id){const tgt=APP.users.find(x=>x.id===id);if(tgt&&!canTouchUser(tgt)){toast(t('no_perm'),'err');return;}if(!confirm(t('confirm_del')))return;
   if(CLOUD.on){(async()=>{try{await cloudDeleteUser(id);APP.users=APP.users.filter(x=>x.id!==id);toast(t('deleted'));render();}catch(e){cloudErr(e);}})();return;}
   deleteUser(id);toast(t('deleted'));render();}
 
