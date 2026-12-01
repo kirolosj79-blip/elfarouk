@@ -463,6 +463,11 @@ const DICT = {
   distribute_salary:{ar:'توزيع مرتبات',en:'Distribute salaries'},
   salary_note:{ar:'اكتب أسماء الموظفين والمبلغ لكل واحد — كل مبلغ بيتسجّل على حساب الشخص في تبويب الموظفين. تقدر تكتب ملاحظة للتوزيعة كلها.',en:'Write each employee and their amount — each posts to that person\'s account under Staff. You can add a note for the whole run.'},
   salary_ph:{ar:'ملاحظة (مثلاً: مرتب شهر نوفمبر)',en:'Note (e.g. November salary)'},
+  salary_no_expense_note:{ar:'التوزيع هنا تسجيل على حساب الموظفين فقط (مين خد سلفة/مرتب) — مش بيضيف أي مصروف جديد على الوردية أو إجمالي الشهر. فلوس المرتبات نفسها بتكتبها مرة واحدة في مصاريف الوردية.',en:'This only records draws on each employee\'s account — it adds no new expense to the shift or the month. The salary money itself is entered once in the shift expenses.'},
+  sal_type:{ar:'النوع',en:'Type'},
+  sal_salary:{ar:'مرتب',en:'Salary'},
+  sal_advance:{ar:'سلفة',en:'Advance'},
+  add_name_only_hint:{ar:'تقدر تضيف الاسم بس من غير مرتب — سيب خانة المرتب فاضية.',en:'You can add just the name — leave the salary empty.'},
   partners_sub:{ar:'سلف ومسحوبات الموظفين والشركاء — كل واحد وحسابه',en:'Staff & partner advances — an account per person'},
   add_partner:{ar:'موظف / شريك جديد',en:'New person'},
   person:{ar:'الاسم',en:'Name'},
@@ -707,7 +712,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v37 • 22:10 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v38 • 22:25 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -3312,44 +3317,52 @@ function salaryDistributeView(){
   const months=partnerMonths();const ym=partnerYM&&months.includes(partnerYM)?partnerYM:'';
   const rows=salaryTxns(ym);const total=rows.reduce((a,r)=>a+n(r.amount),0);
   const pname=id=>((DB.partners||[]).find(p=>p.id===id)||{}).name||'—';
+  const tkind=r=>r.salKind==='advance'?t('sal_advance'):t('sal_salary');
   let h=`<div class="toolbar no-print">
     ${canAdd()?`<button class="btn btn-primary" onclick="salaryModal()">${icon('wallet')} ${t('distribute_salary')}</button>`:''}
+    ${canEdit()?`<button class="btn" onclick="editPartner(null)">${icon('users')} ${t('add_partner')}</button>`:''}
     <div class="field" style="margin:0;min-width:170px"><select onchange="partnerYM=this.value;render()">
       <option value="">${t('all_months')}</option>${months.map(m=>`<option value="${m}" ${m===ym?'selected':''}>${monthLabelAr(m)}</option>`).join('')}</select></div>
     <span class="spacer"></span><span class="pill">${icon('truck')} ${esc(branchName(APP.active.branch))}</span>
     <button class="btn" onclick="window.print()">${t('print')}</button></div>`;
-  h+=`<div class="note no-print" style="margin-bottom:14px">${icon('file')}<div>${t('salary_note')}</div></div>`;
+  h+=`<div class="note no-print" style="margin-bottom:14px">${icon('file')}<div>${t('salary_no_expense_note')}</div></div>`;
   h+=printHead(t('tab_salary')+(ym?(' — '+monthLabelAr(ym)):''));
-  h+=`<div class="card"><div class="tbl-wrap"><table><thead><tr><th>${t('date')}</th><th>${t('person')}</th><th class="t-num">${t('amount')}</th><th>${t('notes')}</th><th class="no-print"></th></tr></thead><tbody>
-    ${rows.map(r=>`<tr><td class="num">${fmtDate(r.date)}</td><td class="h">${esc(pname(r.partnerId))}</td><td class="t-num num">${money(r.amount)}</td><td style="color:var(--txt2);font-size:12px">${esc(r.desc||'')}</td>
-      <td class="no-print">${canDelete()?`<button class="btn btn-sm btn-ghost btn-danger" onclick="delPartnerTxn('${r.id}')">${t('del')}</button>`:''}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">${t('no_data')}</td></tr>`}
-    </tbody><tfoot><tr><td colspan="2">${t('total')}</td><td class="t-num num">${money(total)}</td><td colspan="2" class="no-print"></td></tr></tfoot></table></div></div>`;
+  h+=`<div class="card"><div class="tbl-wrap"><table><thead><tr><th>${t('date')}</th><th>${t('person')}</th><th>${t('sal_type')}</th><th class="t-num">${t('amount')}</th><th>${t('notes')}</th><th class="no-print"></th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td class="num">${fmtDate(r.date)}</td><td class="h">${esc(pname(r.partnerId))}</td>
+      <td><span class="tag ${r.salKind==='advance'?'tag-out':'tag-in'}">${tkind(r)}</span></td>
+      <td class="t-num num">${money(r.amount)}</td><td style="color:var(--txt2);font-size:12px">${esc(r.desc||'')}</td>
+      <td class="no-print">${canDelete()?`<button class="btn btn-sm btn-ghost btn-danger" onclick="delPartnerTxn('${r.id}')">${t('del')}</button>`:''}</td></tr>`).join('')||`<tr><td colspan="6" class="empty">${t('no_data')}</td></tr>`}
+    </tbody><tfoot><tr><td colspan="3">${t('total')}</td><td class="t-num num">${money(total)}</td><td colspan="2" class="no-print"></td></tr></tfoot></table></div></div>`;
   return h;
 }
 function salaryModal(){
   if(!canAdd())return;
-  window._sal={date:new Date().toISOString().slice(0,10),note:'',lines:[{name:'',amount:''},{name:'',amount:''}]};
+  window._sal={date:new Date().toISOString().slice(0,10),note:'',lines:[{name:'',amount:'',kind:'salary'},{name:'',amount:'',kind:'salary'}]};
   modal(t('distribute_salary'),`<div id="salBody">${salModalBody()}</div>`,
     `<button class="btn btn-ghost" onclick="closeModal()">${t('cancel')}</button>
      <button class="btn btn-primary" onclick="saveSalaryDist()">${t('save')}</button>`);
 }
 function salModalBody(){
   const s=window._sal;const names=(DB.partners||[]).map(p=>p.name).filter(Boolean);
-  return `<div class="form-grid">
+  return `<div class="note" style="margin-bottom:12px;border-inline-start-color:var(--brand2)">${icon('file')}<div>${t('salary_no_expense_note')}</div></div>
+  <div class="form-grid">
     <div class="field"><label>${t('date')}</label><input type="date" value="${esc(s.date)}" oninput="window._sal.date=this.value"></div>
     <div class="field"><label>${t('notes')}</label><input value="${esc(s.note)}" oninput="window._sal.note=this.value" placeholder="${t('salary_ph')}"></div>
   </div>
   <datalist id="salNames">${names.map(nm=>`<option value="${esc(nm)}">`).join('')}</datalist>
-  <div class="ftw"><table class="form-tbl"><thead><tr><th>${t('person')}</th><th>${t('amount')}</th><th class="no-print"></th></tr></thead><tbody>
+  <div class="ftw"><table class="form-tbl"><thead><tr><th>${t('person')}</th><th>${t('sal_type')}</th><th>${t('amount')}</th><th class="no-print"></th></tr></thead><tbody>
   ${s.lines.map((l,i)=>`<tr>
     <td><input class="side-in" list="salNames" style="text-align:start" value="${esc(l.name)}" oninput="window._sal.lines[${i}].name=this.value" placeholder="${t('person')}"></td>
+    <td><select class="side-in" style="text-align:center" onchange="window._sal.lines[${i}].kind=this.value">
+      <option value="salary" ${l.kind!=='advance'?'selected':''}>${t('sal_salary')}</option>
+      <option value="advance" ${l.kind==='advance'?'selected':''}>${t('sal_advance')}</option></select></td>
     <td><input class="side-in" type="number" step="any" value="${l.amount}" oninput="window._sal.lines[${i}].amount=this.value" placeholder="0"></td>
     <td class="no-print"><button class="btn btn-sm btn-ghost btn-danger" onclick="salDelLine(${i})">✕</button></td></tr>`).join('')}
   </tbody></table></div>
   <button class="btn btn-sm" style="margin-top:8px" onclick="salAddLine()">＋ ${t('add')}</button>`;
 }
-function salAddLine(){window._sal.lines.push({name:'',amount:''});document.getElementById('salBody').innerHTML=salModalBody();}
-function salDelLine(i){window._sal.lines.splice(i,1);if(!window._sal.lines.length)window._sal.lines.push({name:'',amount:''});document.getElementById('salBody').innerHTML=salModalBody();}
+function salAddLine(){window._sal.lines.push({name:'',amount:'',kind:'salary'});document.getElementById('salBody').innerHTML=salModalBody();}
+function salDelLine(i){window._sal.lines.splice(i,1);if(!window._sal.lines.length)window._sal.lines.push({name:'',amount:'',kind:'salary'});document.getElementById('salBody').innerHTML=salModalBody();}
 function saveSalaryDist(){
   const s=window._sal;let added=0;
   s.lines.forEach(l=>{
@@ -3357,8 +3370,9 @@ function saveSalaryDist(){
     if(!name||!amt)return;
     let p=(DB.partners||[]).find(x=>x.name===name);
     if(!p){p={id:genId(),name,salary:0};(DB.partners||(DB.partners=[])).push(p);}
+    const kindLbl=l.kind==='advance'?t('sal_advance'):t('sal_salary');
     DB.partnerTxns=DB.partnerTxns||[];
-    DB.partnerTxns.push({id:genId(),partnerId:p.id,date:s.date,type:'take',desc:s.note||t('tab_salary'),amount:amt,salary:true});
+    DB.partnerTxns.push({id:genId(),partnerId:p.id,date:s.date,type:'take',desc:(s.note?s.note+' — ':'')+kindLbl,amount:amt,salary:true,salKind:l.kind||'salary'});
     added++;
   });
   if(!added){toast(t('amount')+' ؟','err');return;}
@@ -3368,8 +3382,9 @@ function openPartner(pid){partnerOpen=pid;render();}
 function editPartner(id){
   const p=id?(DB.partners||[]).find(x=>x.id===id):{name:'',salary:''};
   modal(id?t('edit'):t('add_partner'),
-    `<div class="field"><label>${t('person')}</label><input id="pr_name" value="${esc(p.name||'')}" autofocus></div>
-     <div class="field"><label>${t('salary')}</label><input id="pr_salary" type="number" step="any" value="${p.salary!=null?p.salary:''}"></div>`,
+    `<div class="field"><label>${t('person')}</label><input id="pr_name" value="${esc(p.name||'')}" autofocus placeholder="${t('person')}"></div>
+     <div class="field"><label>${t('salary')} <span style="color:var(--txt3);font-size:11px">(${t('optional')})</span></label><input id="pr_salary" type="number" step="any" value="${p.salary!=null&&p.salary!==''&&p.salary!==0?p.salary:''}" placeholder="0"></div>
+     <div class="hint">${t('add_name_only_hint')}</div>`,
     `<button class="btn btn-ghost" onclick="closeModal()">${t('cancel')}</button>
      <button class="btn btn-primary" onclick="savePartner(${id?`'${id}'`:'null'})">${t('save')}</button>`);
 }
