@@ -454,6 +454,15 @@ const DICT = {
   can_make_users:{ar:'يقدر يعمل حسابات',en:'Can make accounts'},
   no_perm:{ar:'مش مسموح بالصلاحية دي',en:'Not permitted'},
   add_from_salaries:{ar:'— ضيف موظفين من صفحة المرتبات —',en:'— add staff in Salaries page —'},
+  dup_shift_confirm:{ar:'فيه وردية محفوظة بنفس التاريخ بالفعل — تحب تستبدلها؟ (عشان ميحصلش تكرار)',en:'A closing with this date already exists — replace it? (prevents duplicates)'},
+  digital_mirror_note:{ar:'الصفحة دي بتتسحب تلقائيًا من تقفيل الوردية الميكانيكي بنفس التاريخ — إنت بتدخل الطلمبات بس عشان تقارن. أي حاجة تانية للعرض فقط ومش بتضيف فلوس على أي حساب.',en:'This page is auto-mirrored from the mechanical closing of the same date — you only enter the pumps to compare. Everything else is display-only and posts no money.'},
+  pump_counts:{ar:'عدد الطلمبات لكل صنف',en:'Pumps (nozzles) per fuel'},
+  pump_counts_note:{ar:'غيّر عدد الطلمبات للفرع ده — بيتطبّق على الورديات الجديدة (ميكانيكي وديجيتال). الورديات القديمة بتفضل زي ما هي.',en:'Set the pump count for this branch — applies to new closings (mechanical & digital). Old closings keep their layout.'},
+  tab_staff:{ar:'الموظفين',en:'Staff'},
+  tab_salary:{ar:'مرتبات',en:'Salaries'},
+  distribute_salary:{ar:'توزيع مرتبات',en:'Distribute salaries'},
+  salary_note:{ar:'اكتب أسماء الموظفين والمبلغ لكل واحد — كل مبلغ بيتسجّل على حساب الشخص في تبويب الموظفين. تقدر تكتب ملاحظة للتوزيعة كلها.',en:'Write each employee and their amount — each posts to that person\'s account under Staff. You can add a note for the whole run.'},
+  salary_ph:{ar:'ملاحظة (مثلاً: مرتب شهر نوفمبر)',en:'Note (e.g. November salary)'},
   partners_sub:{ar:'سلف ومسحوبات الموظفين والشركاء — كل واحد وحسابه',en:'Staff & partner advances — an account per person'},
   add_partner:{ar:'موظف / شريك جديد',en:'New person'},
   person:{ar:'الاسم',en:'Name'},
@@ -698,7 +707,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v36 • 18:40 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v37 • 22:10 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -809,7 +818,7 @@ function isSuper(){return USER&&USER.role==='super';}
 function canAllBranches(){return USER&&(USER.role==='super'||USER.role==='manager_all');} // can switch any branch
 function canDelete(){return isSuper();}                 // only the super admin deletes
 function canEdit(){return isSuper();}                   // only the super admin edits saved data / management
-function canAdd(){return !!USER;}                       // any signed-in user can create a NEW daily closing
+function canAdd(){return !!USER&&USER.role!=='manager_all';} // data-entry/branch/super can ADD; the area manager is view-only
 function canManageUsers(){return isSuper()||!!(USER&&Array.isArray(USER.pages)&&USER.pages.includes('users'));} // super, OR a user granted the "Users" permission, can create accounts
 function allowedPages(){return (USER&&USER.role!=='super'&&Array.isArray(USER.pages)&&USER.pages.length)?USER.pages:null;}
 function roleLabel(r){return r==='super'?t('super_admin'):r==='manager_all'?t('manager_all'):r==='entry'?t('data_entry'):t('branch_user');}
@@ -885,6 +894,7 @@ alter table public.settings add column if not exists ledger_manual    jsonb not 
 alter table public.settings add column if not exists companies        jsonb not null default '[{"id":"bank","name":"بنك"},{"id":"petroapp","name":"بترو أب"},{"id":"octane","name":"أوكتين"},{"id":"petropay","name":"بترو باي"}]';
 alter table public.settings add column if not exists fuels            jsonb not null default '["p92","p95","solar"]';
 alter table public.settings add column if not exists supply_prices    jsonb not null default '{}';
+alter table public.settings add column if not exists pump_counts      jsonb not null default '{}';
 alter table public.settings add column if not exists supplier_ratio   numeric default 0.005;
 alter table public.settings add column if not exists supplier_name  text default 'أولى إنرجي';
 alter table public.settings add column if not exists supplier_opening numeric default 0;
@@ -1066,7 +1076,7 @@ async function cloudLoadAll(user){
   APP.data={};
   visible.forEach(b=>{const d=emptyBranch();const st=setMap[b.id];
     if(st){d.settings={prices:st.prices,commission:st.commission,egpc:st.egpc||undefined,openingStock:st.opening_stock||undefined,
-        channelOpening:st.channel_opening||undefined,companies:(st.companies&&st.companies.length?st.companies:defaultCompanies()),fuels:(st.fuels&&st.fuels.length?st.fuels:undefined),supplyPrices:st.supply_prices||undefined,supplierRatio:(st.supplier_ratio!=null?st.supplier_ratio:undefined),supplierName:st.supplier_name||'أولا',supplierOpening:st.supplier_opening||''};
+        channelOpening:st.channel_opening||undefined,companies:(st.companies&&st.companies.length?st.companies:defaultCompanies()),fuels:(st.fuels&&st.fuels.length?st.fuels:undefined),supplyPrices:st.supply_prices||undefined,pumpCounts:st.pump_counts||undefined,supplierRatio:(st.supplier_ratio!=null?st.supplier_ratio:undefined),supplierName:st.supplier_name||'أولا',supplierOpening:st.supplier_opening||''};
       d.partners=st.partners||[];d.partnerTxns=st.partner_txns||[];
       d.channelManual=st.channel_manual||[];d.supplierEntries=st.supplier_entries||[];d.digitalEntries=st.digital_entries||[];d.ledgerManual=st.ledger_manual||[];}
     APP.data[b.id]=d;});
@@ -1097,10 +1107,15 @@ async function cloudSaveMonthly(branchId,m){try{if(!m._id)m._id=genId();
   const {error}=await CLOUD.sb.from('monthly_entries').upsert({id:m._id,branch_id:branchId,data:m});if(error)throw error;}catch(e){cloudErr(e);}}
 async function cloudSaveSettings(branchId,s){try{
   const d=APP.data[branchId]||{};
-  await CLOUD.sb.from('settings').upsert({branch_id:branchId,prices:s.prices,commission:s.commission,egpc:s.egpc||null,
-    opening_stock:s.openingStock||null,channel_opening:s.channelOpening||{},companies:s.companies||defaultCompanies(),fuels:s.fuels||branchFuels(),supply_prices:s.supplyPrices||{},supplier_ratio:(s.supplierRatio!=null&&s.supplierRatio!==''?s.supplierRatio:0.005),supplier_name:s.supplierName||'أولا',
+  const row={branch_id:branchId,prices:s.prices,commission:s.commission,egpc:s.egpc||null,
+    opening_stock:s.openingStock||null,channel_opening:s.channelOpening||{},companies:s.companies||defaultCompanies(),fuels:s.fuels||branchFuels(),supply_prices:s.supplyPrices||{},pump_counts:s.pumpCounts||{},supplier_ratio:(s.supplierRatio!=null&&s.supplierRatio!==''?s.supplierRatio:0.005),supplier_name:s.supplierName||'أولا',
     supplier_opening:n(s.supplierOpening)||0,channel_manual:d.channelManual||[],supplier_entries:d.supplierEntries||[],digital_entries:d.digitalEntries||[],ledger_manual:d.ledgerManual||[],
-    partners:d.partners||[],partner_txns:d.partnerTxns||[],updated_at:new Date().toISOString()});
+    partners:d.partners||[],partner_txns:d.partnerTxns||[],updated_at:new Date().toISOString()};
+  let {error}=await CLOUD.sb.from('settings').upsert(row);
+  if(error&&/pump_counts/.test((error.message||'')+(error.details||''))){   // column not added yet → save everything else so settings still work
+    delete row.pump_counts;({error}=await CLOUD.sb.from('settings').upsert(row));
+  }
+  if(error)throw error;
 }catch(e){cloudErr(e);}}
 async function cloudSaveImage(branchId,img){try{if(!img._id)img._id=genId();
   await CLOUD.sb.from('images').upsert({id:img._id,branch_id:branchId,name:img.name,data:img.data});}catch(e){cloudErr(e);}}
@@ -1203,7 +1218,7 @@ async function cloudReloadBranch(bid){
   const st=(sets&&sets[0])||null;
   if(st){d.settings={prices:st.prices,commission:st.commission,egpc:st.egpc||undefined,openingStock:st.opening_stock||undefined,
       channelOpening:st.channel_opening||undefined,companies:(st.companies&&st.companies.length?st.companies:defaultCompanies()),
-      fuels:(st.fuels&&st.fuels.length?st.fuels:undefined),supplyPrices:st.supply_prices||undefined,
+      fuels:(st.fuels&&st.fuels.length?st.fuels:undefined),supplyPrices:st.supply_prices||undefined,pumpCounts:st.pump_counts||undefined,
       supplierRatio:(st.supplier_ratio!=null?st.supplier_ratio:undefined),supplierName:st.supplier_name||'أولا',supplierOpening:st.supplier_opening||''};
     d.partners=st.partners||[];d.partnerTxns=st.partner_txns||[];
     d.channelManual=st.channel_manual||[];d.supplierEntries=st.supplier_entries||[];d.digitalEntries=st.digital_entries||[];d.ledgerManual=st.ledger_manual||[];}
@@ -2036,6 +2051,14 @@ VIEWS.settings=function(){
         ${FUEL_ORDER.map(f=>`<label style="display:flex;align-items:center;gap:7px;font-weight:700;cursor:pointer">
           <input type="checkbox" ${bf.includes(f)?'checked':''} ${(f==='p92'||f==='p95'||f==='solar')?'':''} onchange="toggleFuel('${f}',this.checked)" style="width:auto"> ${fuelLbl(f)}</label>`).join('')}
       </div></div>`;
+    // pump (nozzle) count per fuel — per branch
+    const pc=st.pumpCounts||{};
+    h+=`<div class="card card-pad" style="margin-top:16px;border-color:var(--brand)">
+      <div class="sect-head" style="margin-top:0"><h3>${t('pump_counts')} — <span style="color:var(--brand2)">${esc(branchName(APP.active.branch))}</span></h3></div>
+      <div class="note" style="margin-bottom:14px;border-inline-start-color:var(--brand2)">${icon('file')}<div>${t('pump_counts_note')}</div></div>
+      <div class="form-grid">
+        ${bf.map(f=>`<div class="field"><label>${fuelLbl(f)}</label><input type="number" min="1" max="12" step="1" value="${pc[f]!=null&&pc[f]!==''?pc[f]:4}" oninput="setPumpCount('${f}',this.value)"></div>`).join('')}
+      </div></div>`;
     const eg=egpcSettings();
     h+=`<div class="card card-pad" style="margin-top:16px;border-color:var(--brand)">
       <div class="sect-head" style="margin-top:0"><h3>${t('egpc_rates_title')}</h3></div>
@@ -2055,6 +2078,7 @@ VIEWS.settings=function(){
 };
 let _setTimer=null;
 function setPrice(k,v){if(!branchSettings().prices)branchSettings().prices={};branchSettings().prices[k]=n(v);saveDB();cloudSettingsDebounced();}
+function setPumpCount(f,v){const s=branchSettings();if(!s.pumpCounts)s.pumpCounts={};let x=parseInt(v,10);if(!x||x<1)x=1;if(x>12)x=12;s.pumpCounts[f]=x;saveDB();cloudSettingsDebounced();}
 function toggleFuel(f,on){
   const s=branchSettings();
   let list=Array.isArray(s.fuels)&&s.fuels.length?s.fuels.slice():branchFuels();
@@ -2325,7 +2349,9 @@ function profitSummary(ym){
    digital store is only used for the digital-vs-mechanical compare.
    ============================================================ */
 const FUELS=[['p92','p92'],['p95','p95'],['solar','solar']];
-function newPumps(){return [0,1,2,3].map(()=>({start:'',end:''}));}
+// pump (nozzle) count per fuel, configurable per branch in Settings (default 4)
+function pumpCount(f){const pc=(branchSettings().pumpCounts)||{};const v=parseInt(pc[f],10);return (v&&v>0&&v<=12)?v:4;}
+function newPumps(f){return Array.from({length:pumpCount(f)},()=>({start:'',end:''}));}
 function fuelObj(val){const o={};FUEL_ORDER.forEach(f=>o[f]=val);return o;}
 function shiftStore(kind){return kind==='digital'?(DB.shiftsDigital||(DB.shiftsDigital=[])):(DB.shifts||(DB.shifts=[]));}
 function lastShift(kind){
@@ -2335,8 +2361,8 @@ function lastShift(kind){
 }
 // yesterday-morning (start) carries over automatically from the previous shift's today-morning (end)
 function carriedPumps(fkey,kind){
-  const prev=lastShift(kind);
-  return [0,1,2,3].map(i=>{
+  const prev=lastShift(kind);const N=pumpCount(fkey);
+  return Array.from({length:N},(_,i)=>{
     const e=(prev&&prev.pumps&&prev.pumps[fkey]&&prev.pumps[fkey][i])?prev.pumps[fkey][i].end:'';
     return {start:(e===null||e===undefined?'':e),end:''};
   });
@@ -2375,7 +2401,7 @@ function ensureShiftShape(s){
   if(!Array.isArray(s.fuels)||!s.fuels.length)s.fuels=['p92','p95','solar'];
   if(!s.pumps)s.pumps={};
   if(!s.calib)s.calib={};
-  s.fuels.forEach(f=>{if(!s.pumps[f])s.pumps[f]=newPumps();if(s.calib[f]===undefined)s.calib[f]='';});
+  s.fuels.forEach(f=>{if(!s.pumps[f]||!s.pumps[f].length)s.pumps[f]=newPumps(f);if(s.calib[f]===undefined)s.calib[f]='';});
   if(s.deposit===undefined)s.deposit='';
   if(s.withdraw===undefined)s.withdraw='';
   // collections: make sure every current company has a key
@@ -2442,7 +2468,7 @@ function shiftListView(kind){
   const months=shiftMonthsList(kind);
   if(shiftListYM[kind]===null)shiftListYM[kind]=months[0]||'';   // default to latest month so it isn't a huge list
   const ym=shiftListYM[kind]&&months.includes(shiftListYM[kind])?shiftListYM[kind]:'';
-  let h=`<div class="toolbar no-print"><button class="btn btn-primary" onclick="shiftForm(-1,'${kind}')">${icon('clock')} ${t('new_shift_day')}</button>
+  let h=`<div class="toolbar no-print">${canAdd()?`<button class="btn btn-primary" onclick="shiftForm(-1,'${kind}')">${icon('clock')} ${t('new_shift_day')}</button>`:''}
     <span class="pill">${icon('truck')} ${esc(branchName(APP.active.branch))}</span>
     ${months.length?`<div class="field" style="margin:0;min-width:150px"><select onchange="shiftListYM['${kind}']=this.value;render()">
       <option value="">${t('all_months')}</option>${months.map(m=>`<option value="${m}" ${m===ym?'selected':''}>${monthLabelAr(m)}</option>`).join('')}</select></div>`:''}
@@ -2486,6 +2512,7 @@ function shiftForm(idx,kind){
   const store=shiftStore(SHKIND);
   window._sh = ensureShiftShape(idx>=0 ? JSON.parse(JSON.stringify(store[idx])) : newShift(SHKIND));
   window._sh.kind=SHKIND;
+  if(SHKIND==='digital'&&idx<0)pullMechData(window._sh);   // a new digital closing starts mirrored from the mechanical one
   ROUTE=SHKIND==='digital'?'shifts_digital':'shifts';renderNav();
   const v=document.getElementById('view');v.classList.remove('anim');
   v.innerHTML=renderShiftForm();
@@ -2494,16 +2521,22 @@ function shiftForm(idx,kind){
 }
 function numCell(path,val,opt){
   opt=opt||{};
-  const dis=opt.disabled?'disabled title="'+(LANG==='ar'?'يحدده المدير العام':'set by super admin')+'"':'';
-  const st=opt.disabled?'style="opacity:.65;cursor:not-allowed"':'';
+  // in a DIGITAL closing everything is mirrored (read-only) from the mechanical one — only the pump readings are editable
+  const digRO=window._sh&&window._sh.kind==='digital'&&String(path).indexOf('pumps.')!==0;
+  const disabled=opt.disabled||digRO;
+  const ttl=digRO?(LANG==='ar'?'متسحوب من الميكانيكي':'mirrored from mechanical'):(LANG==='ar'?'يحدده المدير العام':'set by super admin');
+  const dis=disabled?`disabled title="${ttl}"`:'';
+  const st=disabled?'style="opacity:.65;cursor:not-allowed"':'';
   return `<input class="side-in" type="number" step="any" ${dis} ${st} value="${val===''||val==null?'':val}" placeholder="${opt.ph||'0'}" oninput="shSet('${path}',this.value)">`;
 }
 function fuelTable(fkey){
-  const s=window._sh;const label=t(fkey);const canPrice=isSuper();const P=[0,1,2,3];
+  const s=window._sh;const label=t(fkey);const canPrice=isSuper();
+  const N=(s.pumps[fkey]&&s.pumps[fkey].length)||pumpCount(fkey);
+  const P=Array.from({length:N},(_,i)=>i);
   const lock=canPrice?'':' 🔒';
   return `<div class="form-sec">${t('pump_readings')} — ${label}</div>
     <table class="form-tbl"><thead><tr><th>${t('label')}</th>
-      <th>${t('pump')} 1</th><th>${t('pump')} 2</th><th>${t('pump')} 3</th><th>${t('pump')} 4</th><th>${t('total')}</th></tr></thead>
+      ${P.map(p=>`<th>${t('pump')} ${p+1}</th>`).join('')}<th>${t('total')}</th></tr></thead>
     <tbody>
       <tr><td class="lbl">${t('today_morning')}</td>
         ${P.map(p=>`<td>${numCell(`pumps.${fkey}.${p}.end`,s.pumps[fkey][p].end)}</td>`).join('')}<td class="ro">—</td></tr>
@@ -2513,13 +2546,13 @@ function fuelTable(fkey){
         ${P.map(p=>`<td class="ro"><span id="diff_${fkey}_${p}" class="calc">0</span></td>`).join('')}
         <td class="ro"><span id="gross_${fkey}" class="calc">0</span></td></tr>
       <tr><td class="lbl">${t('calib')} <span style="color:var(--txt3);font-weight:600">(−)</span></td>
-        <td colspan="4">${numCell(`calib.${fkey}`,s.calib[fkey])}</td>
+        <td colspan="${N}">${numCell(`calib.${fkey}`,s.calib[fkey])}</td>
         <td class="ro"><span id="calib_${fkey}" class="calc">0</span></td></tr>
       <tr><td class="lbl calc">${t('net_liters')}</td>
-        <td colspan="4" class="ro" style="text-align:center;color:var(--txt3);font-size:11px">${t('net_after_calib')}</td>
+        <td colspan="${N}" class="ro" style="text-align:center;color:var(--txt3);font-size:11px">${t('net_after_calib')}</td>
         <td class="ro"><span id="lit_${fkey}" class="calc">0</span></td></tr>
-      <tr><td class="lbl">${t('price')}${lock}</td><td colspan="2">${numCell(`prices.${fkey}`,s.prices[fkey],{disabled:!canPrice})}</td>
-        <td class="lbl calc">${t('amount')}</td><td colspan="2" class="ro"><span id="amt_${fkey}" class="calc">0</span></td></tr>
+      <tr><td class="lbl">${t('price')}${lock}</td><td colspan="${Math.max(1,N-1)}">${numCell(`prices.${fkey}`,s.prices[fkey],{disabled:!canPrice})}</td>
+        <td class="lbl calc">${t('amount')}</td><td class="ro"><span id="amt_${fkey}" class="calc">0</span></td></tr>
     </tbody></table>`;
 }
 function renderShiftForm(){
@@ -2538,9 +2571,10 @@ function renderShiftForm(){
     ${kpi(t('total_liters_sold'),fmt(cTot.L.p80+cTot.L.p92+cTot.L.p95+cTot.L.solar,0)+' '+t('liter'),'droplet','ic-b')}
     ${kpi(t('shift_total'),money(cTot.salesTotal),'trending','ic-g')}
   </div>`;
+  if(s.kind==='digital')h+=`<div class="note no-print" style="margin-bottom:14px;border-inline-start-color:var(--brand2)">${icon('grid')}<div>${t('digital_mirror_note')}</div></div>`;
   h+=`<div class="card card-pad" style="margin-bottom:16px"><div class="form-grid">
-    <div class="field"><label>${t('shift_date')}</label><input type="date" value="${esc(s.date)}" oninput="shSet('date',this.value)"></div>
-    <div class="field"><label>${t('shift_name')}</label><input value="${esc(s.lead)}" oninput="shSet('lead',this.value)"></div>
+    <div class="field"><label>${t('shift_date')}</label><input type="date" value="${esc(s.date)}" oninput="shSetDate(this.value)"></div>
+    <div class="field"><label>${t('shift_name')}</label><input value="${esc(s.lead)}" ${s.kind==='digital'?'disabled style="opacity:.65"':`oninput="shSet('lead',this.value)"`}></div>
   </div></div>`;
 
   const comps=collectionCompanies();
@@ -2717,24 +2751,40 @@ function shRecalc(){
   set('c_sales',c.salesTotal);set('c_net',c.netCash);set('c_treasury',c.treasury);set('c_cash',c.cashInHand);
   set('c_commB',c.commB);set('c_commS',c.commS);set('c_commT',c.commTotal);
 }
-// digital closing: pull all non-pump data from the mechanical closing of the same date
-function pullFromMech(){
-  const s=window._sh;const date=s.date;
-  const m=(DB.shifts||[]).find(x=>x.date===date);
-  if(!m){toast(t('no_mech_day'),'err');return;}
-  const cp=k=>JSON.parse(JSON.stringify(m[k]));
-  s.lead=m.lead; s.prices=cp('prices'); s.commission=cp('commission');
+// digital closing MIRRORS the mechanical closing of the same date — everything except the pump readings
+function pullMechData(s){
+  const m=(DB.shifts||[]).find(x=>x.date===s.date);
+  if(!m)return false;
+  const cp=k=>m[k]!==undefined?JSON.parse(JSON.stringify(m[k])):undefined;
+  s.lead=m.lead; s.prices=cp('prices'); s.commission=cp('commission'); s.calib=cp('calib');
   s.collections=cp('collections'); s.collTimes=cp('collTimes');
-  s.expenses=cp('expenses'); s.oilLines=cp('oilLines');
-  s.prevCash=m.prevCash; s.deposit=m.deposit; s.withdraw=m.withdraw; s.bankDeposit=m.bankDeposit;
+  s.expenses=cp('expenses'); s.oilLines=cp('oilLines'); s.oils=m.oils;
+  s.prevCash=m.prevCash; s.deposit=m.deposit; s.withdraw=m.withdraw; s.bankDeposit=m.bankDeposit; s.commExtra=m.commExtra;
   s.handover=cp('handover'); s.incoming=cp('incoming');
-  // keep digital pump readings (the only real difference)
+  return true;   // keeps the digital pump readings (the only real difference)
+}
+function pullFromMech(){
+  const s=window._sh;
+  if(!pullMechData(s)){toast(t('no_mech_day'),'err');return;}
   toast(t('pulled_from_mech'));reRenderForm();
 }
+// changing the date in a digital closing re-mirrors that day's mechanical data
+function shSetDate(v){window._sh.date=v;if(window._sh.kind==='digital')pullMechData(window._sh);reRenderForm();}
 function saveShift2(thenPrint){
   const s=window._sh;const kind=s.kind||'mech';const store=shiftStore(kind);
-  if(SHIDX>=0)store[SHIDX]=s;else{store.push(s);SHIDX=store.length-1;}
-  saveDB();if(CLOUD.on)cloudSaveShift(APP.active.branch,s);toast(t('saved'));
+  if(SHIDX>=0){store[SHIDX]=s;}
+  else{
+    // guard against duplicates: one closing per date per kind
+    const dup=store.findIndex(x=>x.date===s.date);
+    if(dup>=0){
+      if(!confirm(t('dup_shift_confirm')))return;
+      s._id=store[dup]._id||s._id;        // reuse the existing id so the cloud UPDATES the row (never a new duplicate)
+      store[dup]=s;SHIDX=dup;
+    } else {store.push(s);SHIDX=store.length-1;}
+  }
+  saveDB();if(CLOUD.on)cloudSaveShift(APP.active.branch,s);
+  if(typeof _pollSig!=='undefined')_pollSig=null;   // avoid an immediate self-triggered reload
+  toast(t('saved'));
   if(thenPrint)printShift(SHIDX,kind);else render();
 }
 
@@ -3199,14 +3249,18 @@ function partnerMonths(){
   (DB.partnerTxns||[]).forEach(x=>{if(x.date)set[x.date.slice(0,7)]=true;});
   return Object.keys(set).sort().reverse();
 }
-let partnerOpen=null, partnerYM='';
+let partnerOpen=null, partnerYM='', partnerTab='staff';
 VIEWS.partners=function(){
   if(partnerOpen&&(DB.partners||[]).find(p=>p.id===partnerOpen))return partnerDetail(partnerOpen);
   partnerOpen=null;
+  const tabs=`<div class="seg no-print" style="margin-bottom:14px">
+    <button class="${partnerTab!=='salary'?'on':''}" onclick="partnerTab='staff';render()">${t('tab_staff')}</button>
+    <button class="${partnerTab==='salary'?'on':''}" onclick="partnerTab='salary';render()">${t('tab_salary')}</button></div>`;
+  if(partnerTab==='salary')return tabs+salaryDistributeView();
   const ps=DB.partners||[];
   const months=partnerMonths();
   const ym=partnerYM&&months.includes(partnerYM)?partnerYM:'';
-  let h=`<div class="toolbar no-print">${canEdit()?`<button class="btn btn-primary" onclick="editPartner(null)">${icon('wallet')} ${t('add_partner')}</button>`:''}
+  let h=tabs+`<div class="toolbar no-print">${canEdit()?`<button class="btn btn-primary" onclick="editPartner(null)">${icon('wallet')} ${t('add_partner')}</button>`:''}
     <div class="field" style="margin:0;min-width:170px"><label style="display:none">m</label>
       <select onchange="partnerYM=this.value;render()">
         <option value="">${t('all_months')}</option>
@@ -3250,6 +3304,66 @@ VIEWS.partners=function(){
   });
   return h+`</div>`;
 };
+/* ---------- مرتبات: distribute a salary pot across people ---------- */
+function salaryTxns(ym){
+  return (DB.partnerTxns||[]).filter(x=>x.salary&&(!ym||(x.date||'').slice(0,7)===ym)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+}
+function salaryDistributeView(){
+  const months=partnerMonths();const ym=partnerYM&&months.includes(partnerYM)?partnerYM:'';
+  const rows=salaryTxns(ym);const total=rows.reduce((a,r)=>a+n(r.amount),0);
+  const pname=id=>((DB.partners||[]).find(p=>p.id===id)||{}).name||'—';
+  let h=`<div class="toolbar no-print">
+    ${canAdd()?`<button class="btn btn-primary" onclick="salaryModal()">${icon('wallet')} ${t('distribute_salary')}</button>`:''}
+    <div class="field" style="margin:0;min-width:170px"><select onchange="partnerYM=this.value;render()">
+      <option value="">${t('all_months')}</option>${months.map(m=>`<option value="${m}" ${m===ym?'selected':''}>${monthLabelAr(m)}</option>`).join('')}</select></div>
+    <span class="spacer"></span><span class="pill">${icon('truck')} ${esc(branchName(APP.active.branch))}</span>
+    <button class="btn" onclick="window.print()">${t('print')}</button></div>`;
+  h+=`<div class="note no-print" style="margin-bottom:14px">${icon('file')}<div>${t('salary_note')}</div></div>`;
+  h+=printHead(t('tab_salary')+(ym?(' — '+monthLabelAr(ym)):''));
+  h+=`<div class="card"><div class="tbl-wrap"><table><thead><tr><th>${t('date')}</th><th>${t('person')}</th><th class="t-num">${t('amount')}</th><th>${t('notes')}</th><th class="no-print"></th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td class="num">${fmtDate(r.date)}</td><td class="h">${esc(pname(r.partnerId))}</td><td class="t-num num">${money(r.amount)}</td><td style="color:var(--txt2);font-size:12px">${esc(r.desc||'')}</td>
+      <td class="no-print">${canDelete()?`<button class="btn btn-sm btn-ghost btn-danger" onclick="delPartnerTxn('${r.id}')">${t('del')}</button>`:''}</td></tr>`).join('')||`<tr><td colspan="5" class="empty">${t('no_data')}</td></tr>`}
+    </tbody><tfoot><tr><td colspan="2">${t('total')}</td><td class="t-num num">${money(total)}</td><td colspan="2" class="no-print"></td></tr></tfoot></table></div></div>`;
+  return h;
+}
+function salaryModal(){
+  if(!canAdd())return;
+  window._sal={date:new Date().toISOString().slice(0,10),note:'',lines:[{name:'',amount:''},{name:'',amount:''}]};
+  modal(t('distribute_salary'),`<div id="salBody">${salModalBody()}</div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">${t('cancel')}</button>
+     <button class="btn btn-primary" onclick="saveSalaryDist()">${t('save')}</button>`);
+}
+function salModalBody(){
+  const s=window._sal;const names=(DB.partners||[]).map(p=>p.name).filter(Boolean);
+  return `<div class="form-grid">
+    <div class="field"><label>${t('date')}</label><input type="date" value="${esc(s.date)}" oninput="window._sal.date=this.value"></div>
+    <div class="field"><label>${t('notes')}</label><input value="${esc(s.note)}" oninput="window._sal.note=this.value" placeholder="${t('salary_ph')}"></div>
+  </div>
+  <datalist id="salNames">${names.map(nm=>`<option value="${esc(nm)}">`).join('')}</datalist>
+  <div class="ftw"><table class="form-tbl"><thead><tr><th>${t('person')}</th><th>${t('amount')}</th><th class="no-print"></th></tr></thead><tbody>
+  ${s.lines.map((l,i)=>`<tr>
+    <td><input class="side-in" list="salNames" style="text-align:start" value="${esc(l.name)}" oninput="window._sal.lines[${i}].name=this.value" placeholder="${t('person')}"></td>
+    <td><input class="side-in" type="number" step="any" value="${l.amount}" oninput="window._sal.lines[${i}].amount=this.value" placeholder="0"></td>
+    <td class="no-print"><button class="btn btn-sm btn-ghost btn-danger" onclick="salDelLine(${i})">✕</button></td></tr>`).join('')}
+  </tbody></table></div>
+  <button class="btn btn-sm" style="margin-top:8px" onclick="salAddLine()">＋ ${t('add')}</button>`;
+}
+function salAddLine(){window._sal.lines.push({name:'',amount:''});document.getElementById('salBody').innerHTML=salModalBody();}
+function salDelLine(i){window._sal.lines.splice(i,1);if(!window._sal.lines.length)window._sal.lines.push({name:'',amount:''});document.getElementById('salBody').innerHTML=salModalBody();}
+function saveSalaryDist(){
+  const s=window._sal;let added=0;
+  s.lines.forEach(l=>{
+    const name=(l.name||'').trim();const amt=n(l.amount);
+    if(!name||!amt)return;
+    let p=(DB.partners||[]).find(x=>x.name===name);
+    if(!p){p={id:genId(),name,salary:0};(DB.partners||(DB.partners=[])).push(p);}
+    DB.partnerTxns=DB.partnerTxns||[];
+    DB.partnerTxns.push({id:genId(),partnerId:p.id,date:s.date,type:'take',desc:s.note||t('tab_salary'),amount:amt,salary:true});
+    added++;
+  });
+  if(!added){toast(t('amount')+' ؟','err');return;}
+  saveDB();if(CLOUD.on)cloudSaveSettings(APP.active.branch,branchSettings());closeModal();toast(t('saved'));render();
+}
 function openPartner(pid){partnerOpen=pid;render();}
 function editPartner(id){
   const p=id?(DB.partners||[]).find(x=>x.id===id):{name:'',salary:''};
