@@ -556,7 +556,9 @@ const DICT = {
   comp_carry_note:{ar:'رقم واحد عام لكل الشركات — بتكتبه موجب أو سالب، وبيتجمع في الإجمالي العام ويترحّل للشهر اللي بعده.',en:'One overall figure for all companies — enter it + or −; it is added to the grand total and carries over.'},
   all_companies_total:{ar:'الإجمالي العام لكل الشركات (+ المرحّل)',en:'Grand total of all companies (+ carried)'},
   auto_bank_pay:{ar:'اخصم الإيداع بالبنك تلقائيًا من مديونية المورد',en:'Auto-deduct bank deposits from supplier debt'},
-  auto_bank_pay_note:{ar:'أي إيداع بالبنك بتكتبه في تقفيل الوردية بيتحسب تلقائيًا سداد للمورد وبيقلّل المديونية. لو عايز توقفه شيل العلامة.',en:'Every bank deposit entered in a shift is counted as a supplier payment and reduces the debt. Uncheck to disable.'},
+  auto_bank_pay_note:{ar:'الإيداع بالبنك والإيداع الخارجي اللي بتكتبهم في تقفيل الوردية بيتحسبوا تلقائيًا سداد للمورد وبيقلّلوا المديونية. لو عايز توقفه شيل العلامة.',en:'Bank deposits and external deposits entered in shifts are counted as supplier payments and reduce the debt. Uncheck to disable.'},
+  count_as_supplier_pay:{ar:'اعتبر مدفوعات الشركة دي سداد للمورد (أولا)',en:'Count this company\'s payments as supplier (Oula) payments'},
+  count_as_supplier_pay_note:{ar:'مناسبة لقنوات زي "تحويل بنكي" و"إيداع نقدي" — سجّل المبلغ بزرار "دفع أ. تيسير"، وهيتخصم من إجمالي الشركات وكمان من مديونية المورد.',en:'Good for channels like bank transfer / cash deposit — record the amount via "Paid", and it deducts from the companies total AND the supplier debt.'},
   auto_bank_on:{ar:'الإيداع بالبنك بيتخصم تلقائيًا',en:'bank deposits auto-deducted'},
   balance_due_me:{ar:'الرصيد (ليك)',en:'Balance (owed to you)'},
   they_owe_you:{ar:'مستحق ليك عندهم',en:'They owe you'},
@@ -1254,7 +1256,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v45 • 18:10 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v46 • 18:25 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -2768,9 +2770,13 @@ VIEWS.companies=function(){
       <div class="hint no-print">${t('comp_carry_note')}</div>`:''}</div>`;
   if(isSuper())h+=`<div class="card card-pad no-print" style="margin-top:16px">
     <div class="sect-head" style="margin-top:0"><h3>${t('set_opening')} — ${esc(coName)}</h3></div>
-    <div class="field" style="max-width:260px"><input type="number" step="any" value="${(branchSettings().channelOpening||{})[compSel]||''}" oninput="setCompanyOpening('${compSel}',this.value)"></div></div>`;
+    <div class="field" style="max-width:260px"><input type="number" step="any" value="${(branchSettings().channelOpening||{})[compSel]||''}" oninput="setCompanyOpening('${compSel}',this.value)"></div>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:14px;font-weight:700;cursor:pointer">
+      <input type="checkbox" ${(comps.find(c=>c.id===compSel)||{}).supPay?'checked':''} onchange="setCompanySupplierPay('${compSel}',this.checked)" style="width:auto"> ${t('count_as_supplier_pay')}</label>
+    <div class="hint">${t('count_as_supplier_pay_note')}</div></div>`;
   return h;
 };
+function setCompanySupplierPay(cid,on){const c=(collectionCompanies()||[]).find(x=>x.id===cid);if(c){c.supPay=!!on;saveAccounts();}}
 function setCompanyOpening(cid,v){const s=branchSettings();if(!s.channelOpening)s.channelOpening={};s.channelOpening[cid]=v===''?'':n(v);saveAccounts();}
 function setCompaniesCarry(v){const s=branchSettings();if(!s.channelOpening)s.channelOpening={};s.channelOpening._carry=v===''?'':n(v);saveAccounts();}
 function editCompanyPay(date){
@@ -2819,7 +2825,19 @@ function supplierAutoBank(){const co=branchSettings().channelOpening||{};return 
 function setSupplierAutoBank(on){const s=branchSettings();if(!s.channelOpening)s.channelOpening={};s.channelOpening._supBank=!!on;saveAccounts();}
 function supplierBankPayments(){
   if(!supplierAutoBank())return [];
-  const out=[];(DB.shifts||[]).forEach(s=>{const bd=n(s.bankDeposit);if(bd)out.push({date:s.date,inv:'',plus:0,minus:bd,desc:t('bank_deposit'),kind:'bankpay'});});
+  const out=[];(DB.shifts||[]).forEach(s=>{
+    const bd=n(s.bankDeposit);if(bd)out.push({date:s.date,inv:'',plus:0,minus:bd,desc:t('bank_deposit'),kind:'bankpay'});
+    const ed=n(s.deposit);if(ed)out.push({date:s.date,inv:'',plus:0,minus:ed,desc:t('ext_deposit'),kind:'bankpay'});
+  });
+  return out;
+}
+// companies the user marked as "supplier payment" (e.g. تحويل بنكي / إيداع نقدي): their paid-out amounts also reduce the supplier debt
+function supplierCompanyPayments(){
+  const comps=(collectionCompanies()||[]).filter(c=>c.supPay);
+  if(!comps.length)return [];
+  const names={};comps.forEach(c=>names[c.id]=c.name);
+  const out=[];
+  (DB.channelManual||[]).forEach(m=>{if(names[m.channel]!==undefined){const dep=n(m.deposit);if(dep)out.push({date:m.date,inv:'',plus:0,minus:dep,desc:(names[m.channel]||'')+' — '+t('company_paid'),kind:'bankpay'});}});
   return out;
 }
 /* buy vs sell margin per fuel for a month:
@@ -2837,7 +2855,7 @@ VIEWS.supplier=function(){
   const months=acctMonths((DB.supplierEntries||[]).map(e=>e.date));
   if(supYM===null)supYM=months[0]||'';   // default to latest month so the invoice list isn't huge
   const ym=supYM&&months.includes(supYM)?supYM:'';
-  const entries=supplyEntriesAuto().concat(supplierPayEntries()).concat(supplierBankPayments());
+  const entries=supplyEntriesAuto().concat(supplierPayEntries()).concat(supplierBankPayments()).concat(supplierCompanyPayments());
   const L=runningLedger(entries,n(branchSettings().supplierOpening),ym);
   let h=printHead(t('supplier')+' — '+name+(ym?(' · '+monthLabelAr(ym)):''));
   h+=`<div class="note no-print" style="margin-bottom:14px">${icon('truck')}<div>${t('supplier_acc_note')}</div></div>`;
