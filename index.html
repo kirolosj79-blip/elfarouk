@@ -1006,7 +1006,7 @@ const DICT = {
   carries:{ar:'يترحّل',en:'carries over'},
   carries_note:{ar:'الرصيد الظاهر بيترحّل تلقائيًا للشهر اللي بعده.',en:'The shown balance carries over to the next month automatically.'},
   net_result:{ar:'النتيجة الصافية',en:'Net result'},
-  net_formula:{ar:'النتيجة = العمولة + مبيعات الزيوت − المصاريف العمومية (حساب المورد منفصل كرصيد)',en:'Result = commission + oil sales − expenses (supplier tracked separately as a balance)'},
+  net_formula:{ar:'النتيجة = ربح الوقود (فرق الشراء والبيع) + العمولة − المصاريف العمومية',en:'Result = fuel margin (buy/sell) + commission − general expenses'},
   salaries:{ar:'المرتبات (إدخال فقط)',en:'Salaries (entry only)'},
   buy_sell_margin:{ar:'فرق الشراء والبيع (ربح الوقود)',en:'Buy vs sell margin (fuel profit)'},
   buy_sell_note:{ar:'بتشتري الوقود من المورد بسعر، وتبيعه على الطلمبة بسعر أعلى — الفرق × اللترات = ربح الوقود. (السولار الكمية بتتحسب كاملة من غير خصم).',en:'You buy fuel from the supplier at one price and sell it at the pump for more — the difference × liters = fuel profit. (Solar is counted in full, no deduction.)'},
@@ -1259,7 +1259,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v47 • 18:45 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v49 • 19:05 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -1746,10 +1746,10 @@ function startCloudPoll(){
   if(!CLOUD.on)return;
   if(_pollTimer){clearInterval(_pollTimer);_pollTimer=null;}
   _pollSig=null;
-  _pollTimer=setInterval(cloudPollTick,15000);
+  _pollTimer=setInterval(cloudPollTick,10000);   // every 10s
 }
 function stopCloudPoll(){if(_pollTimer){clearInterval(_pollTimer);_pollTimer=null;}_pollSig=null;}
-const POLL_VIEWS=['shifts','shifts_digital','dashboard','companies','supplier','monthly','reports','income_expense','digital_mech','partners','inventory'];
+const POLL_VIEWS=['shifts','shifts_digital','dashboard','companies','supplier','monthly','treasury','reports','income_expense','digital_mech','partners','inventory'];
 async function cloudPollTick(){
   try{
     if(!CLOUD.on||!CLOUD.sb||window._editing)return;
@@ -1758,7 +1758,8 @@ async function cloudPollTick(){
     const bid=APP.active.branch;
     const {data:rows,error}=await CLOUD.sb.from('shifts').select('id').eq('branch_id',bid);
     if(error)return;
-    const sig=(rows||[]).map(r=>r.id).sort().join(',');
+    let setSig='';try{const {data:st}=await CLOUD.sb.from('settings').select('updated_at').eq('branch_id',bid);if(st&&st[0])setSig=st[0].updated_at||'';}catch(e){}
+    const sig=(rows||[]).map(r=>r.id).sort().join(',')+'|'+setSig;   // catches shift changes AND settings/payments changes
     if(_pollSig!==null && sig!==_pollSig){
       await cloudReloadBranch(bid);
       if(!window._editing){render();toast(t('synced'));}
@@ -3712,11 +3713,11 @@ function monthAutoSheet(A){
 
   // ---- supplier (أولا): supplied / paid / remaining (carries) ----
   const supName=branchSettings().supplierName||'أولا';
-  const supL=runningLedger(supplyEntriesAuto().concat(supplierPayEntries()),n(branchSettings().supplierOpening),A.ym);
+  const supL=runningLedger(supplyEntriesAuto().concat(supplierPayEntries()).concat(supplierBankPayments()).concat(supplierCompanyPayments()),n(branchSettings().supplierOpening),A.ym);
 
-  // ---- profit / loss (operational: what the station keeps) ----
-  // commission + oil sales − general expenses. The supplier debt is a separate balance (fuel is paid for out of pump collections), so it is NOT subtracted here.
-  const net=commTotal+A.oils-A.expTotal;
+  // ---- profit / loss = fuel buy/sell margin + commission − general expenses ----
+  const mg=fuelMargin(A.ym);const mgTot=mg.reduce((a,r)=>a+r.profit,0);
+  const net=mgTot+commTotal-A.expTotal;
 
   let h=`<div class="grid kpis" style="margin-bottom:16px">
     ${kpi(t('shifts_count'),fmt(A.count),'clock','ic-b')}
@@ -3751,7 +3752,6 @@ function monthAutoSheet(A){
     <td class="b" style="font-size:15px;${commExpDiff>=0?'background:#1f9d6b;color:#fff':'background:#c0392b;color:#fff'};-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(commExpDiff)}</td>
     <th>${t('comm_minus_exp')}</th></tr></table>`;
   // fuel buy/sell margin (ربح الوقود) — on the same profit sheet, with expenses & liters
-  const mg=fuelMargin(A.ym);const mgTot=mg.reduce((a,r)=>a+r.profit,0);
   h+=`<table class="pp" style="margin-top:14px"><tr><th colspan="6" style="text-align:center;background:#e6e6e6">${t('buy_sell_margin')}</th></tr>
     <tr><th>${t('margin_profit')}</th><th>${t('margin_per_liter')}</th><th>${t('sell_price')}</th><th>${t('buy_price')}</th><th>${t('liters_sold')}</th><th>${t('fuel_type')}</th></tr>
     ${mg.map(r=>`<tr><td class="b">${money0(r.profit)}</td><td>${fmt(r.diff,2)}</td><td>${fmt(r.sell,2)}</td><td>${fmt(r.buy,2)}</td><td>${money0(r.L)}</td><td class="h">${fuelLbl(r.f)}</td></tr>`).join('')}
