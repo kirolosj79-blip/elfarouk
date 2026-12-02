@@ -47,7 +47,10 @@ const DICT = {
   comp_carry_note:{ar:'رقم واحد عام لكل الشركات — بتكتبه موجب أو سالب، وبيتجمع في الإجمالي العام ويترحّل للشهر اللي بعده.',en:'One overall figure for all companies — enter it + or −; it is added to the grand total and carries over.'},
   all_companies_total:{ar:'الإجمالي العام لكل الشركات (+ المرحّل)',en:'Grand total of all companies (+ carried)'},
   auto_bank_pay:{ar:'اخصم الإيداع بالبنك تلقائيًا من مديونية المورد',en:'Auto-deduct bank deposits from supplier debt'},
-  auto_bank_pay_note:{ar:'الإيداع بالبنك والإيداع الخارجي اللي بتكتبهم في تقفيل الوردية بيتحسبوا تلقائيًا سداد للمورد وبيقلّلوا المديونية. لو عايز توقفه شيل العلامة.',en:'Bank deposits and external deposits entered in shifts are counted as supplier payments and reduce the debt. Uncheck to disable.'},
+  auto_bank_pay_note:{ar:'الإيداع بالبنك اللي بتكتبه في تقفيل الوردية بيتحسب تلقائيًا سداد للمورد وبيقلّل المديونية. لو عايز توقفه شيل العلامة.',en:'Bank deposits entered in shifts are counted as supplier payments and reduce the debt. Uncheck to disable.'},
+  supplier_pay_log:{ar:'سجل المدفوعات للمورد (اللي دفعته وليه)',en:'Supplier payments log (what you paid & why)'},
+  pay_reason:{ar:'البيان / السبب',en:'Statement / reason'},
+  pay_source:{ar:'المصدر',en:'Source'},
   count_as_supplier_pay:{ar:'اعتبر مدفوعات الشركة دي سداد للمورد (أولا)',en:'Count this company\'s payments as supplier (Oula) payments'},
   count_as_supplier_pay_note:{ar:'مناسبة لقنوات زي "تحويل بنكي" و"إيداع نقدي" — سجّل المبلغ بزرار "دفع أ. تيسير"، وهيتخصم من إجمالي الشركات وكمان من مديونية المورد.',en:'Good for channels like bank transfer / cash deposit — record the amount via "Paid", and it deducts from the companies total AND the supplier debt.'},
   auto_bank_on:{ar:'الإيداع بالبنك بيتخصم تلقائيًا',en:'bank deposits auto-deducted'},
@@ -747,7 +750,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v46 • 18:25 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v47 • 18:45 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -2318,7 +2321,6 @@ function supplierBankPayments(){
   if(!supplierAutoBank())return [];
   const out=[];(DB.shifts||[]).forEach(s=>{
     const bd=n(s.bankDeposit);if(bd)out.push({date:s.date,inv:'',plus:0,minus:bd,desc:t('bank_deposit'),kind:'bankpay'});
-    const ed=n(s.deposit);if(ed)out.push({date:s.date,inv:'',plus:0,minus:ed,desc:t('ext_deposit'),kind:'bankpay'});
   });
   return out;
 }
@@ -2377,6 +2379,15 @@ VIEWS.supplier=function(){
     </tbody><tfoot><tr><td colspan="5">${t('total')}</td><td class="t-num num">${fmt(L.totPlus)}</td>
     <td class="t-num num">${fmt(L.totMinus)}</td><td class="t-num num">${fmt(L.closing)}</td><td class="no-print"></td></tr></tfoot></table></div></div>`;
   h+=`<div class="hint" style="margin-top:10px">${t('you_owe_supplier')}: <b>${money(Math.max(0,L.closing))}</b>${supplierAutoBank()?` · ${t('auto_bank_on')}`:''}</div>`;
+  // ---- payments log: what was paid to the supplier & why ----
+  const payRows=L.rows.filter(r=>n(r.minus)>0);
+  h+=`<div class="card" style="margin-top:18px">
+    <div class="sect-head" style="margin:12px 16px 0"><h3>${t('supplier_pay_log')}${ym?(' — '+monthLabelAr(ym)):''}</h3></div>
+    ${canEdit()?`<div class="toolbar no-print" style="padding:10px 16px 0"><button class="btn btn-primary" onclick="supplyPaymentForm()">${icon('card')} ${t('add_payment')}</button></div>`:''}
+    <div class="tbl-wrap"><table><thead><tr><th>${t('date')}</th><th>${t('pay_reason')}</th><th class="t-num">${t('amount')}</th><th class="no-print"></th></tr></thead><tbody>
+      ${payRows.map(r=>`<tr><td class="num">${fmtDate(r.date)}</td><td class="h">${esc(r.desc)}</td><td class="t-num num">${fmt(r.minus)}</td>
+        <td class="no-print">${(canDelete()&&r.kind==='payment')?`<button class="btn btn-sm btn-ghost btn-danger" onclick="delSupplier('${r.id}')">${t('del')}</button>`:''}</td></tr>`).join('')||`<tr><td colspan="4" class="empty">${t('no_data')}</td></tr>`}
+    </tbody><tfoot><tr><td colspan="2">${t('total_paid')}</td><td class="t-num num">${fmt(L.totMinus)}</td><td class="no-print"></td></tr></tfoot></table></div></div>`;
   // ---- buy vs sell margin per fuel (ربح الوقود = سعر البيع − سعر الشراء) ----
   const mg=fuelMargin(ym);const mgTot=mg.reduce((a,r)=>a+r.profit,0);
   h+=`<div class="card" style="margin-top:18px">
