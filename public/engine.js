@@ -46,6 +46,9 @@ const DICT = {
   comp_carry:{ar:'رصيد مرحّل عام (+ أو −)',en:'General carried balance (+ or −)'},
   comp_carry_note:{ar:'رقم واحد عام لكل الشركات — بتكتبه موجب أو سالب، وبيتجمع في الإجمالي العام ويترحّل للشهر اللي بعده.',en:'One overall figure for all companies — enter it + or −; it is added to the grand total and carries over.'},
   all_companies_total:{ar:'الإجمالي العام لكل الشركات (+ المرحّل)',en:'Grand total of all companies (+ carried)'},
+  auto_bank_pay:{ar:'اخصم الإيداع بالبنك تلقائيًا من مديونية المورد',en:'Auto-deduct bank deposits from supplier debt'},
+  auto_bank_pay_note:{ar:'أي إيداع بالبنك بتكتبه في تقفيل الوردية بيتحسب تلقائيًا سداد للمورد وبيقلّل المديونية. لو عايز توقفه شيل العلامة.',en:'Every bank deposit entered in a shift is counted as a supplier payment and reduces the debt. Uncheck to disable.'},
+  auto_bank_on:{ar:'الإيداع بالبنك بيتخصم تلقائيًا',en:'bank deposits auto-deducted'},
   balance_due_me:{ar:'الرصيد (ليك)',en:'Balance (owed to you)'},
   they_owe_you:{ar:'مستحق ليك عندهم',en:'They owe you'},
   you_owe_them:{ar:'مستحق عليك لهم',en:'You owe them'},
@@ -742,7 +745,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v44 • 18:00 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v45 • 18:10 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -2302,6 +2305,14 @@ function supplyEntriesAuto(){
 function supplierPayEntries(){
   return (DB.supplierEntries||[]).filter(e=>e.type==='payment').map(e=>({id:e.id,date:e.date,inv:'',plus:0,minus:n(e.debit),desc:e.desc||t('payment'),kind:'payment'}));
 }
+// bank deposits (from every shift) count automatically as payments to the supplier
+function supplierAutoBank(){const co=branchSettings().channelOpening||{};return co._supBank===undefined?true:!!co._supBank;}
+function setSupplierAutoBank(on){const s=branchSettings();if(!s.channelOpening)s.channelOpening={};s.channelOpening._supBank=!!on;saveAccounts();}
+function supplierBankPayments(){
+  if(!supplierAutoBank())return [];
+  const out=[];(DB.shifts||[]).forEach(s=>{const bd=n(s.bankDeposit);if(bd)out.push({date:s.date,inv:'',plus:0,minus:bd,desc:t('bank_deposit'),kind:'bankpay'});});
+  return out;
+}
 /* buy vs sell margin per fuel for a month:
    profit = liters sold × (sell price − buy price)  — exactly as computed by hand */
 function fuelMargin(ym){
@@ -2317,7 +2328,7 @@ VIEWS.supplier=function(){
   const months=acctMonths((DB.supplierEntries||[]).map(e=>e.date));
   if(supYM===null)supYM=months[0]||'';   // default to latest month so the invoice list isn't huge
   const ym=supYM&&months.includes(supYM)?supYM:'';
-  const entries=supplyEntriesAuto().concat(supplierPayEntries());
+  const entries=supplyEntriesAuto().concat(supplierPayEntries()).concat(supplierBankPayments());
   const L=runningLedger(entries,n(branchSettings().supplierOpening),ym);
   let h=printHead(t('supplier')+' — '+name+(ym?(' · '+monthLabelAr(ym)):''));
   h+=`<div class="note no-print" style="margin-bottom:14px">${icon('truck')}<div>${t('supplier_acc_note')}</div></div>`;
@@ -2344,10 +2355,10 @@ VIEWS.supplier=function(){
       :`<tr><td class="num">${fmtDate(r.date)}</td><td class="num">—</td>
          <td>${esc(r.desc)}</td><td colspan="2"></td>
          <td class="t-num num">—</td><td class="t-num num">${fmt(r.minus)}</td><td class="t-num num" style="font-weight:700">${fmt(r.bal)}</td>
-         <td class="no-print">${canDelete()?`<button class="btn btn-sm btn-ghost btn-danger" onclick="delSupplier('${r.id}')">${t('del')}</button>`:''}</td></tr>`).join('')}
+         <td class="no-print">${(canDelete()&&r.kind==='payment')?`<button class="btn btn-sm btn-ghost btn-danger" onclick="delSupplier('${r.id}')">${t('del')}</button>`:''}</td></tr>`).join('')}
     </tbody><tfoot><tr><td colspan="5">${t('total')}</td><td class="t-num num">${fmt(L.totPlus)}</td>
     <td class="t-num num">${fmt(L.totMinus)}</td><td class="t-num num">${fmt(L.closing)}</td><td class="no-print"></td></tr></tfoot></table></div></div>`;
-  h+=`<div class="hint" style="margin-top:10px">${t('you_owe_supplier')}: <b>${money(Math.max(0,L.closing))}</b></div>`;
+  h+=`<div class="hint" style="margin-top:10px">${t('you_owe_supplier')}: <b>${money(Math.max(0,L.closing))}</b>${supplierAutoBank()?` · ${t('auto_bank_on')}`:''}</div>`;
   // ---- buy vs sell margin per fuel (ربح الوقود = سعر البيع − سعر الشراء) ----
   const mg=fuelMargin(ym);const mgTot=mg.reduce((a,r)=>a+r.profit,0);
   h+=`<div class="card" style="margin-top:18px">
@@ -2372,7 +2383,10 @@ VIEWS.supplier=function(){
         <div class="field"><label>${t('supplier_name')}</label><input value="${esc(name)}" oninput="setSupplierField('supplierName',this.value)"></div>
         <div class="field"><label>${t('carried_balance')}</label><input type="number" step="any" value="${branchSettings().supplierOpening||''}" oninput="setSupplierField('supplierOpening',this.value)"></div>
       </div>
-      <div class="hint" style="margin-top:6px">${t('supplier_formula_hint')}</div></div>`;
+      <div class="hint" style="margin-top:6px">${t('supplier_formula_hint')}</div>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-weight:700;cursor:pointer">
+        <input type="checkbox" ${supplierAutoBank()?'checked':''} onchange="setSupplierAutoBank(this.checked)" style="width:auto"> ${t('auto_bank_pay')}</label>
+      <div class="hint">${t('auto_bank_pay_note')}</div></div>`;
   }
   return h;
 };
