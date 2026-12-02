@@ -551,7 +551,10 @@ const DICT = {
   companies_sub:{ar:'حسابات بترو أب وأوكتين وبترو باي — ليك/عليك',en:'PetroApp, Octane, PetroPay accounts'},
   companies_acc_note:{ar:'اللي بتحصّله من الشركة في الورديات = مستحق ليك عندها. لما تدّيك فلوس سجّلها، والرصيد بيوريك ليك/عليك كام.',en:'What you collect through the company is owed to you; log what they pay back.'},
   collected_due:{ar:'محصّل (مستحق ليك)',en:'Collected (due)'},
-  company_paid:{ar:'دفعوا لك',en:'They paid you'},
+  company_paid:{ar:'دفع أ. تيسير',en:'Paid by A. Tayseer'},
+  comp_carry:{ar:'رصيد مرحّل عام (+ أو −)',en:'General carried balance (+ or −)'},
+  comp_carry_note:{ar:'رقم واحد عام لكل الشركات — بتكتبه موجب أو سالب، وبيتجمع في الإجمالي العام ويترحّل للشهر اللي بعده.',en:'One overall figure for all companies — enter it + or −; it is added to the grand total and carries over.'},
+  all_companies_total:{ar:'الإجمالي العام لكل الشركات (+ المرحّل)',en:'Grand total of all companies (+ carried)'},
   balance_due_me:{ar:'الرصيد (ليك)',en:'Balance (owed to you)'},
   they_owe_you:{ar:'مستحق ليك عندهم',en:'They owe you'},
   you_owe_them:{ar:'مستحق عليك لهم',en:'You owe them'},
@@ -1248,7 +1251,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v43 • 17:30 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v44 • 18:00 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -2751,12 +2754,22 @@ VIEWS.companies=function(){
     <td class="t-num num">${fmt(L.totMinus)}</td><td></td><td></td>
     <td class="t-num num">${fmt(L.closing)}</td><td class="no-print"></td></tr></tfoot></table></div></div>`;
   h+=`<div class="hint" style="margin-top:10px">${L.closing>=0?t('they_owe_you'):t('you_owe_them')}: <b>${money(Math.abs(L.closing))}</b></div>`;
+  // grand total across ALL companies + the general carried balance
+  const carry=n((branchSettings().channelOpening||{})._carry);
+  const grandBal=comps.reduce((a,c)=>a+runningLedger(companyEntries(c.id),n((branchSettings().channelOpening||{})[c.id]),key).closing,0)+carry;
+  h+=`<div class="card card-pad" style="margin-top:16px;border-color:var(--brand)">
+    <div class="sect-head" style="margin-top:0"><h3>${t('all_companies_total')}</h3></div>
+    <div style="font-size:22px;font-weight:800;color:${grandBal>=0?'var(--green)':'var(--red)'}">${money(grandBal)}</div>
+    ${isSuper()?`<div class="field no-print" style="max-width:300px;margin-top:12px"><label>${t('comp_carry')}</label>
+      <input type="number" step="any" value="${(branchSettings().channelOpening||{})._carry||''}" oninput="setCompaniesCarry(this.value)"></div>
+      <div class="hint no-print">${t('comp_carry_note')}</div>`:''}</div>`;
   if(isSuper())h+=`<div class="card card-pad no-print" style="margin-top:16px">
     <div class="sect-head" style="margin-top:0"><h3>${t('set_opening')} — ${esc(coName)}</h3></div>
     <div class="field" style="max-width:260px"><input type="number" step="any" value="${(branchSettings().channelOpening||{})[compSel]||''}" oninput="setCompanyOpening('${compSel}',this.value)"></div></div>`;
   return h;
 };
 function setCompanyOpening(cid,v){const s=branchSettings();if(!s.channelOpening)s.channelOpening={};s.channelOpening[cid]=v===''?'':n(v);saveAccounts();}
+function setCompaniesCarry(v){const s=branchSettings();if(!s.channelOpening)s.channelOpening={};s.channelOpening._carry=v===''?'':n(v);saveAccounts();}
 function editCompanyPay(date){
   if(!canEdit())return;
   const existing=(DB.channelManual||[]).find(x=>x.channel===compSel&&x.date===date)||{};
@@ -3652,6 +3665,7 @@ function monthAutoSheet(A){
   const compColl=compRows.reduce((a,r)=>a+r.collected,0);
   const compPaid=compRows.reduce((a,r)=>a+r.paid,0);
   const compBal=compRows.reduce((a,r)=>a+r.bal,0);
+  const compCarry=n((branchSettings().channelOpening||{})._carry);   // general carried balance for all companies
 
   // ---- supplier (أولا): supplied / paid / remaining (carries) ----
   const supName=branchSettings().supplierName||'أولا';
@@ -3725,8 +3739,9 @@ function monthAutoSheet(A){
         <tr><td class="b">${money0(supL.closing)}</td><td class="h">${t('remaining')} (${t('carries')})</td></tr></table>
     </div>
     <div><table class="pp"><tr><th>${t('balance')}</th><th>${t('company_paid')}</th><th>${t('collected_due')}</th><th>${t('companies')}</th></tr>
+      ${compCarry?`<tr><td class="b">${money0(compCarry)}</td><td></td><td></td><td class="h">${t('carried_balance')}</td></tr>`:''}
       ${compRows.map(r=>`<tr><td class="b">${money0(r.bal)}</td><td>${money0(r.paid)}</td><td>${money0(r.collected)}</td><td class="h">${esc(r.name)}</td></tr>`).join('')||'<tr><td></td><td></td><td></td><td></td></tr>'}
-      <tr><td class="b">${money0(compBal)}</td><td class="b">${money0(compPaid)}</td><td class="b">${money0(compColl)}</td><td class="h">${t('total')}</td></tr></table>
+      <tr><td class="b">${money0(compBal+compCarry)}</td><td class="b">${money0(compPaid)}</td><td class="b">${money0(compColl)}</td><td class="h">${t('total')}</td></tr></table>
       <div class="hint" style="margin-top:6px">${t('carries_note')}</div>
     </div></div>`;
   h+=foot+`</div>`;
