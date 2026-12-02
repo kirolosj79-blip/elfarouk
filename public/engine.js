@@ -731,7 +731,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v40 • 16:45 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v41 • 17:05 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -2486,10 +2486,12 @@ function computeShift(s){
   const treasury=netCash+n(s.prevCash);
   const afterMoves=treasury+n(s.deposit)-n(s.withdraw);
   const cashInHand=afterMoves-n(s.bankDeposit);
-  const commB=(L.p80+L.p92+L.p95)*n((s.commission||{}).benzeneRate);   // all benzene grades
+  const _br=n((s.commission||{}).benzeneRate);
+  const commP80=L.p80*_br, commP92=L.p92*_br, commP95=L.p95*_br;        // commission per benzene grade
+  const commB=commP80+commP92+commP95;                                  // all benzene grades
   const commS=L.solar*n((s.commission||{}).solarRate);
   const commExtra=n(s.commExtra);
-  return {G,L,calibTot,amt,oils,salesTotal,col,colTotal,expTotal,netCash,treasury,afterMoves,cashInHand,commB,commS,commExtra,commTotal:commB+commS+commExtra};
+  return {G,L,calibTot,amt,oils,salesTotal,col,colTotal,expTotal,netCash,treasury,afterMoves,cashInHand,commP80,commP92,commP95,commB,commS,commExtra,commTotal:commB+commS+commExtra};
 }
 // total net liters for a kind on a given date (digital-vs-mechanical compare)
 function litersFor(kind,date){
@@ -2893,11 +2895,13 @@ function printShift(idx,kind){
           <tr><td class="h">${t('bank_deposit')}</td><td>${money0(s.bankDeposit)}</td></tr>
           <tr><td class="h">${t('cash_in_hand')}</td><td class="b">${money0(c.cashInHand)}</td></tr>
         </table>
-        <table class="pp"><tr><th colspan="3">${t('comm_per_liter')}</th></tr>
-          <tr><td class="h">${t('liters_sold')}</td><td class="h">${t('comm_rate')}</td><td class="h">${t('amount')}</td></tr>
-          <tr><td>${fmt(c.L.p80+c.L.p92+c.L.p95,0)}</td><td>${fmt(s.commission.benzeneRate,3)}</td><td>${money0(c.commB)}</td></tr>
-          <tr><td>${fmt(c.L.solar,0)}</td><td>${fmt(s.commission.solarRate,3)}</td><td>${money0(c.commS)}</td></tr>
-          <tr><td class="h" colspan="2">${t('total')}</td><td class="b">${money0(c.commTotal)}</td></tr>
+        <table class="pp"><tr><th colspan="4">${t('comm_per_liter')}</th></tr>
+          <tr><td class="h">${t('amount')}</td><td class="h">${t('comm_rate')}</td><td class="h">${t('liters_sold')}</td><td class="h">${t('fuel_type')}</td></tr>
+          ${shiftFuels(s).includes('p80')?`<tr><td>${money0(c.commP80)}</td><td>${fmt(s.commission.benzeneRate,3)}</td><td>${fmt(c.L.p80,0)}</td><td class="h">${t('comm_benzene')} 80</td></tr>`:''}
+          <tr><td>${money0(c.commP92)}</td><td>${fmt(s.commission.benzeneRate,3)}</td><td>${fmt(c.L.p92,0)}</td><td class="h">${t('comm_benzene')} 92</td></tr>
+          <tr><td>${money0(c.commP95)}</td><td>${fmt(s.commission.benzeneRate,3)}</td><td>${fmt(c.L.p95,0)}</td><td class="h">${t('comm_benzene')} 95</td></tr>
+          <tr><td>${money0(c.commS)}</td><td>${fmt(s.commission.solarRate,3)}</td><td>${fmt(c.L.solar,0)}</td><td class="h">${t('comm_solar')}</td></tr>
+          <tr><td class="b">${money0(c.commTotal)}</td><td></td><td></td><td class="h">${t('total')}</td></tr>
         </table>
         <table class="pp"><tr><th colspan="4">${t('incoming')}</th></tr>
           <tr><td class="h">${t('type')}</td><td class="h">${t('qty')}</td><td class="h">${t('invoice_no')}</td><td class="h">${t('notes')}</td></tr>
@@ -3041,13 +3045,13 @@ function shiftMonths(){
 function aggregateMonth(ym){
   const shifts=(DB.shifts||[]).filter(s=>(s.date||'').slice(0,7)===ym);
   const A={ym,count:shifts.length,L:{p80:0,p92:0,p95:0,solar:0},amt:{p80:0,p92:0,p95:0,solar:0},oils:0,
-    col:{bank:0,petroapp:0,octane:0,petropay:0},colTotal:0,expTotal:0,commB:0,commS:0,
+    col:{bank:0,petroapp:0,octane:0,petropay:0},colTotal:0,expTotal:0,commB:0,commS:0,commP80:0,commP92:0,commP95:0,
     salesTotal:0,netCash:0,deposits:0,commExtra:0,incoming:{p80:0,p92:0,p95:0,solar:0},expMap:{},expDetail:{}};
   shifts.forEach(s=>{
     const c=computeShift(s);
     ['p80','p92','p95','solar'].forEach(f=>{A.L[f]+=c.L[f];A.amt[f]+=c.amt[f];});
     A.oils+=c.oils;A.salesTotal+=c.salesTotal;A.colTotal+=c.colTotal;A.expTotal+=c.expTotal;
-    A.commB+=c.commB;A.commS+=c.commS;A.commExtra+=n(s.commExtra);A.netCash+=c.netCash;A.deposits+=n(s.bankDeposit);
+    A.commB+=c.commB;A.commS+=c.commS;A.commP80+=c.commP80;A.commP92+=c.commP92;A.commP95+=c.commP95;A.commExtra+=n(s.commExtra);A.netCash+=c.netCash;A.deposits+=n(s.bankDeposit);
     ['bank','petroapp','octane','petropay'].forEach(k=>A.col[k]+=n((s.collections||{})[k]));
     (s.expenses||[]).forEach(e=>{if(e.label||e.amount){
       const band=e.partnerId?(((DB.partners||[]).find(x=>x.id===e.partnerId)||{}).name||e.label):e.label;
@@ -3123,7 +3127,9 @@ function monthAutoSheet(A){
   h+=`<div class="pp-grid" style="grid-template-columns:1fr 1fr">
     <div>
       <table class="pp"><tr><th>${t('amount')}</th><th>${t('liters_sold')}</th><th>${t('comm_per_liter')}</th></tr>
-        <tr><td class="b">${money0(A.commB)}</td><td>${money0(A.L.p80+A.L.p92+A.L.p95)}</td><td class="h">${t('comm_benzene')}</td></tr>
+        ${fuelsHere.includes('p80')?`<tr><td class="b">${money0(A.commP80)}</td><td>${money0(A.L.p80)}</td><td class="h">${t('comm_benzene')} 80</td></tr>`:''}
+        <tr><td class="b">${money0(A.commP92)}</td><td>${money0(A.L.p92)}</td><td class="h">${t('comm_benzene')} 92</td></tr>
+        <tr><td class="b">${money0(A.commP95)}</td><td>${money0(A.L.p95)}</td><td class="h">${t('comm_benzene')} 95</td></tr>
         <tr><td class="b">${money0(A.commS)}</td><td>${money0(A.L.solar)}</td><td class="h">${t('comm_solar')}</td></tr>
         ${A.commExtra?`<tr><td class="b">${money0(A.commExtra)}</td><td></td><td class="h">${t('comm_extra')}</td></tr>`:''}
         <tr><td class="b">${money0(commTotal)}</td><td class="b">${money0(commLiters)}</td><td class="h">${t('comm_total')}</td></tr></table>
@@ -3162,6 +3168,12 @@ function monthAutoSheet(A){
       <tr><td class="b">${money0(compBal)}</td><td class="b">${money0(compPaid)}</td><td class="b">${money0(compColl)}</td><td class="h">${t('total')}</td></tr></table>
       <div class="hint" style="margin-top:6px">${t('carries_note')}</div>
     </div></div>`;
+  // fuel buy/sell margin (ربح الوقود = سعر البيع − سعر الشراء) × اللترات
+  const mg=fuelMargin(A.ym);const mgTot=mg.reduce((a,r)=>a+r.profit,0);
+  h+=`<table class="pp" style="margin-top:12px"><tr><th colspan="6" style="text-align:center;background:#e6e6e6">${t('buy_sell_margin')}</th></tr>
+    <tr><th>${t('margin_profit')}</th><th>${t('margin_per_liter')}</th><th>${t('sell_price')}</th><th>${t('buy_price')}</th><th>${t('liters_sold')}</th><th>${t('fuel_type')}</th></tr>
+    ${mg.map(r=>`<tr><td class="b">${money0(r.profit)}</td><td>${fmt(r.diff,2)}</td><td>${fmt(r.sell,2)}</td><td>${fmt(r.buy,2)}</td><td>${money0(r.L)}</td><td class="h">${fuelLbl(r.f)}</td></tr>`).join('')}
+    <tr><td class="b" style="background:#d9ead3;-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(mgTot)}</td><td colspan="4"></td><td class="h">${t('total')}</td></tr></table>`;
   // result
   h+=`<table class="pp" style="max-width:460px;margin-inline:auto;margin-top:12px"><tr>
     <td class="b" style="font-size:16px;${net>=0?'background:#1f9d6b;color:#fff':'background:#c0392b;color:#fff'};-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(Math.abs(net))}</td>
