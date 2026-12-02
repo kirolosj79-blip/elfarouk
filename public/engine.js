@@ -195,6 +195,14 @@ const DICT = {
   // income & expense ledger
   income_expense:{ar:'الإيرادات والمصروفات',en:'Income & Expenses'},
   income_expense_sub:{ar:'يومية الفلوس الداخلة والخارجة من الورديات',en:'Daily cash in & out from shifts'},
+  treasury:{ar:'الإيداعات والسحب',en:'Deposits & Withdrawals'},
+  treasury_sub:{ar:'تقرير مفصّل للإيداع بالبنك والإيداع الخارجي والسحب — منفصل عن أي حاجة',en:'Detailed report of bank deposits, external deposits & withdrawals'},
+  treasury_note:{ar:'كل سطر وردية: الإيداع بالبنك + الإيداع الخارجي + السحب الخارجي اللي كتبتهم في تقفيل الوردية. الإجماليات تحت.',en:'Each row is a shift: bank deposit, external deposit and withdrawal entered in its closing. Totals below.'},
+  bank_deposit_total:{ar:'إجمالي الإيداع بالبنك',en:'Total bank deposits'},
+  ext_deposit_total:{ar:'إجمالي الإيداع الخارجي',en:'Total external deposits'},
+  withdraw_total:{ar:'إجمالي السحب الخارجي',en:'Total withdrawals'},
+  ext_deposit:{ar:'إيداع خارجي',en:'External deposit'},
+  ext_withdraw:{ar:'سحب خارجي',en:'External withdrawal'},
   income_col:{ar:'إيراد',en:'Income'},
   expense_col:{ar:'صرف',en:'Expense'},
   add_entry:{ar:'تسجيل حركة',en:'Add Entry'},
@@ -583,7 +591,7 @@ function closeModal(){document.getElementById('modalRoot').innerHTML='';}
 const NAV=[
   {g:'g_main',items:[['dashboard','grid']]},
   {g:'g_ops',items:[['inventory','box'],['shifts','clock'],['shifts_digital','clock'],['digital_mech','grid']]},
-  {g:'g_fin',items:[['income_expense','card'],['monthly','trending'],['companies','card'],['supplier','truck'],['partners','wallet']]},
+  {g:'g_fin',items:[['income_expense','card'],['monthly','trending'],['treasury','card'],['companies','card'],['supplier','truck'],['partners','wallet']]},
   {g:'g_sys',items:[['reports','file'],['users','users'],['settings','gear']]},
 ];
 const SUPER_ONLY=['users'];
@@ -731,7 +739,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v41 • 17:05 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v43 • 17:30 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -2281,15 +2289,15 @@ function supplyEntriesAuto(){
 function supplierPayEntries(){
   return (DB.supplierEntries||[]).filter(e=>e.type==='payment').map(e=>({id:e.id,date:e.date,inv:'',plus:0,minus:n(e.debit),desc:e.desc||t('payment'),kind:'payment'}));
 }
-/* buy vs sell margin per fuel for a month: liters sold, buy (supply) price, sell (pump) price, difference, profit */
+/* buy vs sell margin per fuel for a month:
+   profit = liters sold × (sell price − buy price)  — exactly as computed by hand */
 function fuelMargin(ym){
-  const sp=supplyPrices();const fuels=branchFuels();
-  const agg={};fuels.forEach(f=>agg[f]={L:0,sales:0});
+  const sp=supplyPrices();const pr=branchSettings().prices||{};const fuels=branchFuels();
+  const L={};fuels.forEach(f=>L[f]=0);
   (DB.shifts||[]).filter(s=>!ym||(s.date||'').slice(0,7)===ym).forEach(s=>{const c=computeShift(s);
-    fuels.forEach(f=>{agg[f].L+=c.L[f];agg[f].sales+=c.amt[f];});});
-  return fuels.map(f=>{const L=agg[f].L,sales=agg[f].sales,buy=n(sp[f]);
-    const sell=L?sales/L:0,cost=L*buy,profit=sales-cost,diff=sell-buy;
-    return {f,L,buy,sell,diff,cost,sales,profit};});
+    fuels.forEach(f=>{L[f]+=c.L[f];});});
+  return fuels.map(f=>{const buy=n(sp[f]),sell=n(pr[f]),diff=sell-buy,lit=L[f],profit=lit*diff;
+    return {f,L:lit,buy,sell,diff,profit};});
 }
 VIEWS.supplier=function(){
   const name=branchSettings().supplierName||'أولا';
@@ -3042,6 +3050,39 @@ function shiftMonths(){
   const set={};(DB.shifts||[]).forEach(s=>{if(s.date)set[s.date.slice(0,7)]=true;});
   return Object.keys(set).sort().reverse();
 }
+/* ---------- Deposits & Withdrawals report (حركة الخزينة) ---------- */
+let treasuryYM=null;
+VIEWS.treasury=function(){
+  const months=shiftMonths();
+  if(treasuryYM===null)treasuryYM=months[0]||'';
+  const ym=treasuryYM&&months.includes(treasuryYM)?treasuryYM:'';
+  const rows=(DB.shifts||[]).filter(s=>s.date&&(!ym||s.date.slice(0,7)===ym))
+    .filter(s=>n(s.bankDeposit)||n(s.deposit)||n(s.withdraw))
+    .sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const tBank=rows.reduce((a,s)=>a+n(s.bankDeposit),0);
+  const tDep=rows.reduce((a,s)=>a+n(s.deposit),0);
+  const tWd=rows.reduce((a,s)=>a+n(s.withdraw),0);
+  let h=`<div class="toolbar no-print">
+    <div class="field" style="margin:0;min-width:170px"><select onchange="treasuryYM=this.value;render()">
+      <option value="">${t('all_months')}</option>${months.map(m=>`<option value="${m}" ${m===ym?'selected':''}>${monthLabelAr(m)}</option>`).join('')}</select></div>
+    <span class="pill">${icon('truck')} ${esc(branchName(APP.active.branch))}</span>
+    <span class="spacer"></span><button class="btn" onclick="window.print()">${t('print')}</button></div>`;
+  h+=`<div class="note no-print" style="margin-bottom:14px">${icon('card')}<div>${t('treasury_note')}</div></div>`;
+  h+=`<div class="grid kpis">
+    ${kpi(t('bank_deposit_total'),money(tBank),'card','ic-g')}
+    ${kpi(t('ext_deposit_total'),money(tDep),'trending','ic-b')}
+    ${kpi(t('withdraw_total'),money(tWd),'truck','ic-r')}
+  </div>`;
+  h+=printHead(t('treasury')+(ym?(' — '+monthLabelAr(ym)):''));
+  h+=`<div class="card" style="margin-top:16px"><div class="tbl-wrap"><table><thead><tr><th>${t('date')}</th>
+    <th class="t-num">${t('bank_deposit')}</th><th class="t-num">${t('ext_deposit')}</th><th class="t-num">${t('ext_withdraw')}</th></tr></thead><tbody>
+    ${rows.map(s=>`<tr><td class="num">${fmtDate(s.date)}</td>
+      <td class="t-num num pos">${n(s.bankDeposit)?fmt(s.bankDeposit):'—'}</td>
+      <td class="t-num num">${n(s.deposit)?fmt(s.deposit):'—'}</td>
+      <td class="t-num num neg">${n(s.withdraw)?fmt(s.withdraw):'—'}</td></tr>`).join('')||`<tr><td colspan="4" class="empty">${t('no_data')}</td></tr>`}
+    </tbody><tfoot><tr><td>${t('total')}</td><td class="t-num num">${fmt(tBank)}</td><td class="t-num num">${fmt(tDep)}</td><td class="t-num num">${fmt(tWd)}</td></tr></tfoot></table></div></div>`;
+  return h;
+};
 function aggregateMonth(ym){
   const shifts=(DB.shifts||[]).filter(s=>(s.date||'').slice(0,7)===ym);
   const A={ym,count:shifts.length,L:{p80:0,p92:0,p95:0,solar:0},amt:{p80:0,p92:0,p95:0,solar:0},oils:0,
@@ -3143,6 +3184,17 @@ function monthAutoSheet(A){
   h+=`<table class="pp" style="max-width:460px;margin-inline:auto;margin-top:10px"><tr>
     <td class="b" style="font-size:15px;${commExpDiff>=0?'background:#1f9d6b;color:#fff':'background:#c0392b;color:#fff'};-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(commExpDiff)}</td>
     <th>${t('comm_minus_exp')}</th></tr></table>`;
+  // fuel buy/sell margin (ربح الوقود) — on the same profit sheet, with expenses & liters
+  const mg=fuelMargin(A.ym);const mgTot=mg.reduce((a,r)=>a+r.profit,0);
+  h+=`<table class="pp" style="margin-top:14px"><tr><th colspan="6" style="text-align:center;background:#e6e6e6">${t('buy_sell_margin')}</th></tr>
+    <tr><th>${t('margin_profit')}</th><th>${t('margin_per_liter')}</th><th>${t('sell_price')}</th><th>${t('buy_price')}</th><th>${t('liters_sold')}</th><th>${t('fuel_type')}</th></tr>
+    ${mg.map(r=>`<tr><td class="b">${money0(r.profit)}</td><td>${fmt(r.diff,2)}</td><td>${fmt(r.sell,2)}</td><td>${fmt(r.buy,2)}</td><td>${money0(r.L)}</td><td class="h">${fuelLbl(r.f)}</td></tr>`).join('')}
+    <tr><td class="b" style="background:#d9ead3;-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(mgTot)}</td><td colspan="4"></td><td class="h">${t('total')}</td></tr></table>`;
+  // net result (profit / loss) — on the profit sheet
+  h+=`<table class="pp" style="max-width:480px;margin-inline:auto;margin-top:12px"><tr>
+    <td class="b" style="font-size:16px;${net>=0?'background:#1f9d6b;color:#fff':'background:#c0392b;color:#fff'};-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(Math.abs(net))}</td>
+    <th style="${net>=0?'background:#1f9d6b':'background:#c0392b'};color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact">${net>=0?t('profit_word'):t('loss_word')} — ${t('net_result')}</th></tr></table>`;
+  h+=`<div class="hint" style="text-align:center;margin-top:6px">${t('net_formula')}</div>`;
   h+=foot;
 
   /* ============ SHEET 2 — الإيرادات + الشركات + المورد + النتيجة ============ */
@@ -3168,17 +3220,6 @@ function monthAutoSheet(A){
       <tr><td class="b">${money0(compBal)}</td><td class="b">${money0(compPaid)}</td><td class="b">${money0(compColl)}</td><td class="h">${t('total')}</td></tr></table>
       <div class="hint" style="margin-top:6px">${t('carries_note')}</div>
     </div></div>`;
-  // fuel buy/sell margin (ربح الوقود = سعر البيع − سعر الشراء) × اللترات
-  const mg=fuelMargin(A.ym);const mgTot=mg.reduce((a,r)=>a+r.profit,0);
-  h+=`<table class="pp" style="margin-top:12px"><tr><th colspan="6" style="text-align:center;background:#e6e6e6">${t('buy_sell_margin')}</th></tr>
-    <tr><th>${t('margin_profit')}</th><th>${t('margin_per_liter')}</th><th>${t('sell_price')}</th><th>${t('buy_price')}</th><th>${t('liters_sold')}</th><th>${t('fuel_type')}</th></tr>
-    ${mg.map(r=>`<tr><td class="b">${money0(r.profit)}</td><td>${fmt(r.diff,2)}</td><td>${fmt(r.sell,2)}</td><td>${fmt(r.buy,2)}</td><td>${money0(r.L)}</td><td class="h">${fuelLbl(r.f)}</td></tr>`).join('')}
-    <tr><td class="b" style="background:#d9ead3;-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(mgTot)}</td><td colspan="4"></td><td class="h">${t('total')}</td></tr></table>`;
-  // result
-  h+=`<table class="pp" style="max-width:460px;margin-inline:auto;margin-top:12px"><tr>
-    <td class="b" style="font-size:16px;${net>=0?'background:#1f9d6b;color:#fff':'background:#c0392b;color:#fff'};-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(Math.abs(net))}</td>
-    <th style="${net>=0?'background:#1f9d6b':'background:#c0392b'};color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact">${net>=0?t('profit_word'):t('loss_word')} — ${t('net_result')}</th></tr></table>`;
-  h+=`<div class="hint" style="text-align:center;margin-top:6px">${t('net_formula')}</div>`;
   h+=foot+`</div>`;
   return h;
 }
@@ -3744,7 +3785,7 @@ VIEWS.users=function(){
   h+=`<div class="note no-print" style="margin-top:16px">${icon('file')}<div>${t('disclaimer')}</div></div>`;
   return h;
 };
-const PAGE_LIST=[['dashboard'],['inventory'],['shifts'],['shifts_digital'],['digital_mech'],['income_expense'],['monthly'],['companies'],['supplier'],['partners'],['salaries'],['reports'],['users']];
+const PAGE_LIST=[['dashboard'],['inventory'],['shifts'],['shifts_digital'],['digital_mech'],['income_expense'],['monthly'],['treasury'],['companies'],['supplier'],['partners'],['salaries'],['reports'],['users']];
 function editUser(id){
   const u=id?APP.users.find(x=>x.id===id):{name:'',username:'',password:'',role:'branch',branchId:'b1',pages:null};
   const sup=isSuper();
