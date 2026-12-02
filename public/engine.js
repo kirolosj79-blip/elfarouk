@@ -480,6 +480,12 @@ const DICT = {
   net_result:{ar:'النتيجة الصافية',en:'Net result'},
   net_formula:{ar:'النتيجة = العمولة + مبيعات الزيوت − المصاريف العمومية (حساب المورد منفصل كرصيد)',en:'Result = commission + oil sales − expenses (supplier tracked separately as a balance)'},
   salaries:{ar:'المرتبات (إدخال فقط)',en:'Salaries (entry only)'},
+  buy_sell_margin:{ar:'فرق الشراء والبيع (ربح الوقود)',en:'Buy vs sell margin (fuel profit)'},
+  buy_sell_note:{ar:'بتشتري الوقود من المورد بسعر، وتبيعه على الطلمبة بسعر أعلى — الفرق × اللترات = ربح الوقود. (السولار الكمية بتتحسب كاملة من غير خصم).',en:'You buy fuel from the supplier at one price and sell it at the pump for more — the difference × liters = fuel profit. (Solar is counted in full, no deduction.)'},
+  buy_price:{ar:'سعر الشراء',en:'Buy price'},
+  sell_price:{ar:'سعر البيع',en:'Sell price'},
+  margin_per_liter:{ar:'الفرق/لتر',en:'Margin/L'},
+  margin_profit:{ar:'ربح الوقود',en:'Fuel profit'},
   partners_sub:{ar:'سلف ومسحوبات الموظفين والشركاء — كل واحد وحسابه',en:'Staff & partner advances — an account per person'},
   add_partner:{ar:'موظف / شريك جديد',en:'New person'},
   person:{ar:'الاسم',en:'Name'},
@@ -725,7 +731,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v39 • 13:45 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v40 • 16:45 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -2266,13 +2272,24 @@ function supplyEntriesAuto(){
   const sp=supplyPrices();const out=[];const ratio=supplierRatio();
   (DB.shifts||[]).forEach(s=>{(s.incoming||[]).forEach(e=>{
     const fk=fuelKeyFromType(e.type);const q=n(e.qty);if(!fk||!q)return;
-    const price=n(sp[fk]);const cost=(q-q*ratio)*price;   // (الكمية − الكمية×النسبة) × السعر
+    const price=n(sp[fk]);
+    const cost=(fk==='solar')?(q*price):((q-q*ratio)*price);   // سولار: الكمية كما هي؛ البنزين: (الكمية − الكمية×النسبة) × السعر
     out.push({date:s.date,inv:e.invoice||'',fk,qty:q,price,plus:cost,minus:0,kind:'supply'});
   });});
   return out;
 }
 function supplierPayEntries(){
   return (DB.supplierEntries||[]).filter(e=>e.type==='payment').map(e=>({id:e.id,date:e.date,inv:'',plus:0,minus:n(e.debit),desc:e.desc||t('payment'),kind:'payment'}));
+}
+/* buy vs sell margin per fuel for a month: liters sold, buy (supply) price, sell (pump) price, difference, profit */
+function fuelMargin(ym){
+  const sp=supplyPrices();const fuels=branchFuels();
+  const agg={};fuels.forEach(f=>agg[f]={L:0,sales:0});
+  (DB.shifts||[]).filter(s=>!ym||(s.date||'').slice(0,7)===ym).forEach(s=>{const c=computeShift(s);
+    fuels.forEach(f=>{agg[f].L+=c.L[f];agg[f].sales+=c.amt[f];});});
+  return fuels.map(f=>{const L=agg[f].L,sales=agg[f].sales,buy=n(sp[f]);
+    const sell=L?sales/L:0,cost=L*buy,profit=sales-cost,diff=sell-buy;
+    return {f,L,buy,sell,diff,cost,sales,profit};});
 }
 VIEWS.supplier=function(){
   const name=branchSettings().supplierName||'أولا';
@@ -2310,6 +2327,18 @@ VIEWS.supplier=function(){
     </tbody><tfoot><tr><td colspan="5">${t('total')}</td><td class="t-num num">${fmt(L.totPlus)}</td>
     <td class="t-num num">${fmt(L.totMinus)}</td><td class="t-num num">${fmt(L.closing)}</td><td class="no-print"></td></tr></tfoot></table></div></div>`;
   h+=`<div class="hint" style="margin-top:10px">${t('you_owe_supplier')}: <b>${money(Math.max(0,L.closing))}</b></div>`;
+  // ---- buy vs sell margin per fuel (ربح الوقود = سعر البيع − سعر الشراء) ----
+  const mg=fuelMargin(ym);const mgTot=mg.reduce((a,r)=>a+r.profit,0);
+  h+=`<div class="card" style="margin-top:18px">
+    <div class="sect-head" style="margin:12px 16px 0"><h3>${t('buy_sell_margin')}${ym?(' — '+monthLabelAr(ym)):''}</h3></div>
+    <div class="note no-print" style="margin:10px 16px;border-inline-start-color:var(--brand2)">${icon('trending')}<div>${t('buy_sell_note')}</div></div>
+    <div class="tbl-wrap"><table><thead><tr><th>${t('fuel_type')}</th><th class="t-num">${t('liters_sold')}</th>
+      <th class="t-num">${t('buy_price')}</th><th class="t-num">${t('sell_price')}</th><th class="t-num">${t('margin_per_liter')}</th><th class="t-num">${t('margin_profit')}</th></tr></thead><tbody>
+      ${mg.map(r=>`<tr><td class="h">${fuelLbl(r.f)}</td><td class="t-num num">${fmt(r.L,0)}</td>
+        <td class="t-num num">${fmt(r.buy,2)}</td><td class="t-num num">${fmt(r.sell,2)}</td>
+        <td class="t-num num ${r.diff>=0?'pos':''}">${fmt(r.diff,2)}</td>
+        <td class="t-num num" style="font-weight:700">${fmt(r.profit,0)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td colspan="5">${t('total')} (${t('margin_profit')})</td><td class="t-num num" style="font-weight:800;color:var(--green)">${fmt(mgTot,0)}</td></tr></tfoot></table></div></div>`;
   if(isSuper()){
     const sp=supplyPrices();
     h+=`<div class="card card-pad no-print" style="margin-top:16px;border-color:var(--brand)">
@@ -2357,7 +2386,7 @@ function profitSummary(ym){
   });
   // supplier fee for the period = (qty − qty×ratio) × supply price
   const ratio=supplierRatio();
-  let supplierFee=0;(DB.shifts||[]).filter(s=>match(s.date)).forEach(s=>{(s.incoming||[]).forEach(e=>{const fk=fuelKeyFromType(e.type);if(fk){const q=n(e.qty);supplierFee+=(q-q*ratio)*n(sp[fk]);}});});
+  let supplierFee=0;(DB.shifts||[]).filter(s=>match(s.date)).forEach(s=>{(s.incoming||[]).forEach(e=>{const fk=fuelKeyFromType(e.type);if(fk){const q=n(e.qty);const price=n(sp[fk]);supplierFee+=(fk==='solar')?(q*price):((q-q*ratio)*price);}});});
   const revenue=fuelSales+oilSales;            // gross sales handled (for display)
   const net=commEarn+oilSales-exp-supplierFee; // the station keeps commission; pays expenses & supplier fee
   return {fuelSales,oilSales,commEarn,commExtra,exp,supplierFee,revenue,net,litersSold};
