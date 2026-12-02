@@ -468,6 +468,18 @@ const DICT = {
   sal_salary:{ar:'مرتب',en:'Salary'},
   sal_advance:{ar:'سلفة',en:'Advance'},
   add_name_only_hint:{ar:'تقدر تضيف الاسم بس من غير مرتب — سيب خانة المرتب فاضية.',en:'You can add just the name — leave the salary empty.'},
+  comm_total:{ar:'إجمالي العمولة',en:'Total commission'},
+  comm_minus_exp:{ar:'الفرق (العمولة − المصاريف)',en:'Difference (commission − expenses)'},
+  profit_word:{ar:'كسبان (ربح)',en:'Profit'},
+  loss_word:{ar:'خسران (خسارة)',en:'Loss'},
+  rev_accounts_sheet:{ar:'الإيرادات والشركات والمورد',en:'Revenue, companies & supplier'},
+  by_fuel:{ar:'حسب الصنف',en:'by fuel'},
+  remaining:{ar:'الباقي',en:'Remaining'},
+  carries:{ar:'يترحّل',en:'carries over'},
+  carries_note:{ar:'الرصيد الظاهر بيترحّل تلقائيًا للشهر اللي بعده.',en:'The shown balance carries over to the next month automatically.'},
+  net_result:{ar:'النتيجة الصافية',en:'Net result'},
+  net_formula:{ar:'النتيجة = العمولة + مبيعات الزيوت − المصاريف العمومية (حساب المورد منفصل كرصيد)',en:'Result = commission + oil sales − expenses (supplier tracked separately as a balance)'},
+  salaries:{ar:'المرتبات (إدخال فقط)',en:'Salaries (entry only)'},
   partners_sub:{ar:'سلف ومسحوبات الموظفين والشركاء — كل واحد وحسابه',en:'Staff & partner advances — an account per person'},
   add_partner:{ar:'موظف / شريك جديد',en:'New person'},
   person:{ar:'الاسم',en:'Name'},
@@ -594,6 +606,7 @@ function renderNav(){
   NAV.forEach(sec=>{
     const items=sec.items.filter(([key])=>{
       if(key==='users')return canManageUsers();                 // Users page shows for super OR anyone granted the Users permission
+      if(key==='partners')return !allow||allow.includes('partners')||allow.includes('salaries'); // salaries permission opens this page too
       if(SUPER_ONLY.includes(key)&&!isSuper())return false;
       return (!allow||allow.includes(key));
     });
@@ -606,7 +619,7 @@ function renderNav(){
   document.getElementById('nav').innerHTML=h;
 }
 
-function go(route){const allow=allowedPages();if(allow&&!allow.includes(route)&&!(route==='users'&&canManageUsers()))route=firstAllowedRoute();
+function go(route){const allow=allowedPages();if(allow&&!allow.includes(route)&&!(route==='users'&&canManageUsers())&&!(route==='partners'&&allow.includes('salaries')))route=firstAllowedRoute();
   ROUTE=route;location.hash=route;renderNav();render();toggleMenu(false);
   document.getElementById('view').scrollTop=0;}
 
@@ -712,7 +725,7 @@ const VIEWS={}, AFTER={};
    Prototype only — auth & storage are browser-local, not secure.
    ============================================================ */
 const APP_KEY='farouk_app_v4';   // bumped → applies real branch names, starts clean
-const APP_VERSION='v38 • 22:25 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
+const APP_VERSION='v39 • 13:45 (سحابة)';   // visible build stamp — if you don't see this number, you're on a cached old build
 const BRANCH_NAMES=['صقر (الرئيسي)','السلام','ادكو','مرغم اسكندريه','مهندسين','الساحل'];
 const BRANCH_COUNT=BRANCH_NAMES.length;
 
@@ -825,6 +838,10 @@ function canDelete(){return isSuper();}                 // only the super admin 
 function canEdit(){return isSuper();}                   // only the super admin edits saved data / management
 function canAdd(){return !!USER&&USER.role!=='manager_all';} // data-entry/branch/super can ADD; the area manager is view-only
 function canManageUsers(){return isSuper()||!!(USER&&Array.isArray(USER.pages)&&USER.pages.includes('users'));} // super, OR a user granted the "Users" permission, can create accounts
+function hasPage(k){return isSuper()||!(USER&&Array.isArray(USER.pages)&&USER.pages.length)||USER.pages.includes(k);}
+function canSalaries(){return isSuper()||hasPageRaw('partners')||hasPageRaw('salaries');}   // can open the salaries page
+function salariesOnly(){return !isSuper()&&hasPageRaw('salaries')&&!hasPageRaw('partners');} // only the salary-entry tab, not staff accounts
+function hasPageRaw(k){return !!(USER&&Array.isArray(USER.pages)&&USER.pages.includes(k));}
 function allowedPages(){return (USER&&USER.role!=='super'&&Array.isArray(USER.pages)&&USER.pages.length)?USER.pages:null;}
 function roleLabel(r){return r==='super'?t('super_admin'):r==='manager_all'?t('manager_all'):r==='entry'?t('data_entry'):t('branch_user');}
 function branchName(id){const b=APP.branches.find(x=>x.id===id);return b?b.name:id;}
@@ -3034,80 +3051,93 @@ function monthlyAuto(){
 }
 function monthAutoSheet(A){
   const money0=v=>fmt(v,0);
-  const incomeTotal=A.salesTotal, profit=A.salesTotal-A.expTotal;
+  const incomeTotal=A.salesTotal;
+  const commTotal=A.commB+A.commS+A.commExtra;
+  const commLiters=A.L.p80+A.L.p92+A.L.p95+A.L.solar;
+  const commExpDiff=commTotal-A.expTotal;                 // الفرق: العمولة − المصاريف
+  const foot=`<div class="pp-foot">${t('company')} · ${esc(branchName(APP.active.branch))} · ${new Date().toLocaleDateString('en-GB')}</div>`;
+  const expRows=Object.keys(A.expMap).sort((a,b)=>A.expMap[b]-A.expMap[a]);
+  const fuelsHere=(typeof branchFuels==='function')?branchFuels():['p92','p95','solar'];
+
+  // ---- companies: collected / paid / carried balance (same logic as the Companies page) ----
+  const comps=(typeof collectionCompanies==='function')?collectionCompanies():[];
+  const compRows=comps.map(c=>{
+    const opening=n((branchSettings().channelOpening||{})[c.id]);
+    const L=runningLedger(companyEntries(c.id),opening,A.ym);
+    return {name:c.name,collected:L.totPlus,paid:L.totMinus,bal:L.closing};
+  });
+  const compColl=compRows.reduce((a,r)=>a+r.collected,0);
+  const compPaid=compRows.reduce((a,r)=>a+r.paid,0);
+  const compBal=compRows.reduce((a,r)=>a+r.bal,0);
+
+  // ---- supplier (أولا): supplied / paid / remaining (carries) ----
+  const supName=branchSettings().supplierName||'أولا';
+  const supL=runningLedger(supplyEntriesAuto().concat(supplierPayEntries()),n(branchSettings().supplierOpening),A.ym);
+
+  // ---- profit / loss (operational: what the station keeps) ----
+  // commission + oil sales − general expenses. The supplier debt is a separate balance (fuel is paid for out of pump collections), so it is NOT subtracted here.
+  const net=commTotal+A.oils-A.expTotal;
+
   let h=`<div class="grid kpis" style="margin-bottom:16px">
     ${kpi(t('shifts_count'),fmt(A.count),'clock','ic-b')}
-    ${kpi(t('shift_total'),money(A.salesTotal),'trending','ic-g')}
+    ${kpi(t('income_total'),money(incomeTotal),'trending','ic-g')}
+    ${kpi(t('comm_total'),money(commTotal),'award','ic-y')}
     ${kpi(t('exp_total'),money(A.expTotal),'card','ic-r')}
-    ${kpi(t('net_cash'),money(A.netCash),'award','ic-y')}
-    ${kpi(t('total_deposits'),money(A.deposits),'truck','ic-v')}
+    ${kpi(net>=0?t('profit_word'):t('loss_word'),money(Math.abs(net)),'award',net>=0?'ic-g':'ic-r')}
   </div>`;
-  // company payments (deposits) for this month, per collection company
-  const comps=(typeof collectionCompanies==='function')?collectionCompanies():[];
-  const compPay={};comps.forEach(c=>compPay[c.id]=0);
-  (DB.channelManual||[]).forEach(m=>{if((m.date||'').slice(0,7)===A.ym&&compPay[m.channel]!=null)compPay[m.channel]+=n(m.deposit);});
-  const compPayTotal=comps.reduce((a,c)=>a+compPay[c.id],0);
-  const commLiters=A.L.p80+A.L.p92+A.L.p95+A.L.solar;
-  const foot=`<div class="pp-foot">${t('company')} · ${esc(branchName(APP.active.branch))} · ${new Date().toLocaleDateString('en-GB')}</div>`;
 
-  const expRows=Object.keys(A.expMap).sort((a,b)=>A.expMap[b]-A.expMap[a]);
-
-  /* ============ SHEET 1 — المصروفات + عمولة البنزين ============ */
+  /* ============ SHEET 1 — العمولة + المصاريف + الفرق ============ */
   h+=`<div class="print-area">
     <div class="pp-head"><div class="pp-logo">${LOGO_SVG}</div>
     <div><div class="pp-t">${t('company')} — ${esc(branchName(APP.active.branch))}</div>
     <div class="pp-s">${t('comm_exp_sheet')} · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
   h+=`<div class="pp-grid" style="grid-template-columns:1fr 1fr">
+    <div>
+      <table class="pp"><tr><th>${t('amount')}</th><th>${t('liters_sold')}</th><th>${t('comm_per_liter')}</th></tr>
+        <tr><td class="b">${money0(A.commB)}</td><td>${money0(A.L.p80+A.L.p92+A.L.p95)}</td><td class="h">${t('comm_benzene')}</td></tr>
+        <tr><td class="b">${money0(A.commS)}</td><td>${money0(A.L.solar)}</td><td class="h">${t('comm_solar')}</td></tr>
+        ${A.commExtra?`<tr><td class="b">${money0(A.commExtra)}</td><td></td><td class="h">${t('comm_extra')}</td></tr>`:''}
+        <tr><td class="b">${money0(commTotal)}</td><td class="b">${money0(commLiters)}</td><td class="h">${t('comm_total')}</td></tr></table>
+    </div>
     <div><table class="pp"><tr><th>${t('amount')}</th><th>${t('expenses')} (${t('by_band')})</th></tr>
       ${expRows.map(k=>{const det=A.expDetail[k]||[];const detailRows=det.map(d=>`<tr style="background:var(--panel2)"><td style="font-size:10px">${money0(d.amount)}</td><td style="font-size:10px;padding-inline-start:18px">${esc(d.label)} <span style="color:#999">${d.date?fmtDate(d.date):''}</span></td></tr>`).join('');
         return `<tr class="exp-band" style="cursor:pointer" onclick="this.nextElementSibling&&this.nextElementSibling.classList.toggle('exp-hidden')"><td class="b">${money0(A.expMap[k])}</td><td class="h">▸ ${esc(k)} <span style="color:#999;font-weight:400">(${det.length})</span></td></tr>
         <tr class="exp-hidden no-print-hide"><td colspan="2" style="padding:0"><table style="width:100%;border-collapse:collapse">${detailRows}</table></td></tr>`;}).join('')||'<tr><td></td><td></td></tr>'}
       <tr><td class="b">${money0(A.expTotal)}</td><td class="h">${t('exp_total')}</td></tr></table></div>
-    <div>
-      <table class="pp"><tr><th>${t('amount')}</th><th>${t('comm_rate')}</th><th>${t('liters_sold')}</th><th>${t('comm_per_liter')}</th></tr>
-        <tr><td>${money0(A.commB)}</td><td></td><td>${money0(A.L.p80+A.L.p92+A.L.p95)}</td><td class="h">${t('comm_benzene')}</td></tr>
-        <tr><td>${money0(A.commS)}</td><td></td><td>${money0(A.L.solar)}</td><td class="h">${t('comm_solar')}</td></tr>
-        ${A.commExtra?`<tr><td>${money0(A.commExtra)}</td><td colspan="2"></td><td class="h">${t('comm_extra')}</td></tr>`:''}
-        <tr><td class="b">${money0(A.commB+A.commS+A.commExtra)}</td><td></td><td class="b">${money0(commLiters)}</td><td class="h">${t('total')}</td></tr></table>
-      <table class="pp"><tr><td class="b">${money0(commLiters)}</td><td class="h">${t('total_comm_liters')}</td></tr></table>
-    </div></div>`;
+    </div>`;
+  h+=`<table class="pp" style="max-width:460px;margin-inline:auto;margin-top:10px"><tr>
+    <td class="b" style="font-size:15px;${commExpDiff>=0?'background:#1f9d6b;color:#fff':'background:#c0392b;color:#fff'};-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(commExpDiff)}</td>
+    <th>${t('comm_minus_exp')}</th></tr></table>`;
   h+=foot;
 
-  /* ============ SHEET 2 — الإيرادات (بنزين + سولار) + الشركات ============ */
+  /* ============ SHEET 2 — الإيرادات + الشركات + المورد + النتيجة ============ */
   h+=`<div class="pp-head" style="page-break-before:always;margin-top:26px"><div class="pp-logo">${LOGO_SVG}</div>
     <div><div class="pp-t">${t('company')} — ${esc(branchName(APP.active.branch))}</div>
-    <div class="pp-s">${t('rev_collect_sheet')} · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
+    <div class="pp-s">${t('rev_accounts_sheet')} · ${monthLabelAr(A.ym)} · ${A.count} ${t('shifts_count')}</div></div></div>`;
+  // revenues
   h+=`<div class="pp-grid" style="grid-template-columns:1fr 1fr">
-    <div>
-    <table class="pp"><tr><th>${t('amount')}</th><th>${t('price')}</th><th>${t('liters_sold')}</th><th>${t('sales_by_product')}</th></tr>
-      ${A.L.p80||A.amt.p80?`<tr><td class="b">${money0(A.amt.p80)}</td><td></td><td>${money0(A.L.p80)}</td><td class="h">80</td></tr>`:''}
-      <tr><td class="b">${money0(A.amt.p92)}</td><td></td><td>${money0(A.L.p92)}</td><td class="h">92</td></tr>
-      <tr><td class="b">${money0(A.amt.p95)}</td><td></td><td>${money0(A.L.p95)}</td><td class="h">95</td></tr>
-      <tr><td class="b">${money0(A.amt.solar)}</td><td></td><td>${money0(A.L.solar)}</td><td class="h">${t('solar')}</td></tr>
-      <tr><td class="b">${money0(A.oils)}</td><td></td><td></td><td class="h">${t('oils_sales')}</td></tr>
-      <tr><td class="b">${money0(incomeTotal)}</td><td colspan="3" class="h">${t('income_total')}</td></tr></table>
-    <table class="pp"><tr><th>${t('amount')} (${t('liter')})</th><th>${t('incoming')}</th></tr>
-      ${A.incoming.p80?`<tr><td>${money0(A.incoming.p80)}</td><td class="h">80</td></tr>`:''}
-      <tr><td>${money0(A.incoming.p92)}</td><td class="h">92</td></tr>
-      <tr><td>${money0(A.incoming.p95)}</td><td class="h">95</td></tr>
-      <tr><td>${money0(A.incoming.solar)}</td><td class="h">${t('solar')}</td></tr></table>
+    <div><table class="pp"><tr><th>${t('amount')}</th><th>${t('liters_sold')}</th><th>${t('revenue')} ${t('by_fuel')}</th></tr>
+      ${fuelsHere.includes('p80')?`<tr><td class="b">${money0(A.amt.p80)}</td><td>${money0(A.L.p80)}</td><td class="h">${t('p80')}</td></tr>`:''}
+      <tr><td class="b">${money0(A.amt.p92)}</td><td>${money0(A.L.p92)}</td><td class="h">${t('p92')}</td></tr>
+      <tr><td class="b">${money0(A.amt.p95)}</td><td>${money0(A.L.p95)}</td><td class="h">${t('p95')}</td></tr>
+      <tr><td class="b">${money0(A.amt.solar)}</td><td>${money0(A.L.solar)}</td><td class="h">${t('solar')}</td></tr>
+      <tr><td class="b">${money0(A.oils)}</td><td></td><td class="h">${t('oils_sales')}</td></tr>
+      <tr><td class="b">${money0(incomeTotal)}</td><td></td><td class="h">${t('income_total')}</td></tr></table>
+      <table class="pp"><tr><th>${t('amount')}</th><th>${t('supplier')} (${esc(supName)})</th></tr>
+        <tr><td class="b">${money0(supL.totPlus)}</td><td class="h">${t('total_supply')}</td></tr>
+        <tr><td>${money0(supL.totMinus)}</td><td class="h">${t('total_paid')}</td></tr>
+        <tr><td class="b">${money0(supL.closing)}</td><td class="h">${t('remaining')} (${t('carries')})</td></tr></table>
     </div>
-    <div>
-    <table class="pp"><tr><th>${t('amount')}</th><th>${t('collections')} (${t('companies')})</th></tr>
-      <tr><td>${money0(A.col.bank)}</td><td class="h">بنك</td></tr>
-      <tr><td>${money0(A.col.petroapp)}</td><td class="h">${t('petroapp')}</td></tr>
-      <tr><td>${money0(A.col.octane)}</td><td class="h">${t('octane')}</td></tr>
-      <tr><td>${money0(A.col.petropay)}</td><td class="h">${t('petropay')}</td></tr>
-      <tr><td class="b">${money0(A.colTotal)}</td><td class="h">${t('total')}</td></tr>
-      <tr><td>${money0(A.deposits)}</td><td class="h">${t('bank_deposit')}</td></tr>
-      <tr><td class="b">${money0(A.netCash)}</td><td class="h">${t('net_cash')}</td></tr></table>
-    <table class="pp"><tr><th>${t('amount')}</th><th>${t('company_deposits')}</th></tr>
-      ${comps.map(c=>`<tr><td>${money0(compPay[c.id])}</td><td class="h">${esc(c.name)}</td></tr>`).join('')||'<tr><td></td><td></td></tr>'}
-      <tr><td class="b">${money0(compPayTotal)}</td><td class="h">${t('total')}</td></tr></table>
+    <div><table class="pp"><tr><th>${t('balance')}</th><th>${t('company_paid')}</th><th>${t('collected_due')}</th><th>${t('companies')}</th></tr>
+      ${compRows.map(r=>`<tr><td class="b">${money0(r.bal)}</td><td>${money0(r.paid)}</td><td>${money0(r.collected)}</td><td class="h">${esc(r.name)}</td></tr>`).join('')||'<tr><td></td><td></td><td></td><td></td></tr>'}
+      <tr><td class="b">${money0(compBal)}</td><td class="b">${money0(compPaid)}</td><td class="b">${money0(compColl)}</td><td class="h">${t('total')}</td></tr></table>
+      <div class="hint" style="margin-top:6px">${t('carries_note')}</div>
     </div></div>`;
-  h+=`<table class="pp" style="max-width:380px;margin-inline:auto"><tr>
-    <td class="b" style="background:#1f9d6b;color:#fff;font-size:15px;-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(profit)}</td>
-    <th style="background:#1f9d6b">${t('profit')} (${t('income_total')} − ${t('exp_total')})</th></tr></table>`;
+  // result
+  h+=`<table class="pp" style="max-width:460px;margin-inline:auto;margin-top:12px"><tr>
+    <td class="b" style="font-size:16px;${net>=0?'background:#1f9d6b;color:#fff':'background:#c0392b;color:#fff'};-webkit-print-color-adjust:exact;print-color-adjust:exact">${money0(Math.abs(net))}</td>
+    <th style="${net>=0?'background:#1f9d6b':'background:#c0392b'};color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact">${net>=0?t('profit_word'):t('loss_word')} — ${t('net_result')}</th></tr></table>`;
+  h+=`<div class="hint" style="text-align:center;margin-top:6px">${t('net_formula')}</div>`;
   h+=foot+`</div>`;
   return h;
 }
@@ -3258,7 +3288,9 @@ let partnerOpen=null, partnerYM='', partnerTab='staff';
 VIEWS.partners=function(){
   if(partnerOpen&&(DB.partners||[]).find(p=>p.id===partnerOpen))return partnerDetail(partnerOpen);
   partnerOpen=null;
-  const tabs=`<div class="seg no-print" style="margin-bottom:14px">
+  const salOnly=(typeof salariesOnly==='function')&&salariesOnly();   // this account may only enter salaries, not see staff balances
+  if(salOnly)partnerTab='salary';
+  const tabs=salOnly?'':`<div class="seg no-print" style="margin-bottom:14px">
     <button class="${partnerTab!=='salary'?'on':''}" onclick="partnerTab='staff';render()">${t('tab_staff')}</button>
     <button class="${partnerTab==='salary'?'on':''}" onclick="partnerTab='salary';render()">${t('tab_salary')}</button></div>`;
   if(partnerTab==='salary')return tabs+salaryDistributeView();
@@ -3456,6 +3488,8 @@ function delPartnerTxn(id){if(!canDelete())return;if(!confirm(t('confirm_del')))
   DB.partnerTxns=(DB.partnerTxns||[]).filter(x=>x.id!==id);
   saveDB();if(CLOUD.on)cloudSaveSettings(APP.active.branch,branchSettings());toast(t('deleted'));render();}
 
+VIEWS.salaries=function(){return VIEWS.partners();};  // salaries-only accounts route here
+
 /* ============================================================
    INCOME & EXPENSE daily ledger  +  CURRENT STOCK
    Both aggregate automatically from the shifts.
@@ -3619,7 +3653,7 @@ function showLogin(){
   document.documentElement.dir=LANG==='ar'?'rtl':'ltr';document.body.dir=document.documentElement.dir;
   const sp=document.getElementById('splash');if(sp)sp.remove();
 }
-function firstAllowedRoute(){const a=allowedPages();if(!a)return 'dashboard';return a.includes('dashboard')?'dashboard':a[0];}
+function firstAllowedRoute(){const a=allowedPages();if(!a)return 'dashboard';let r=a.includes('dashboard')?'dashboard':a[0];return r==='salaries'?'partners':r;}
 async function doLogin(e){
   e.preventDefault();
   const u=document.getElementById('li_user').value,p=document.getElementById('li_pass').value;
@@ -3669,7 +3703,7 @@ VIEWS.users=function(){
   h+=`<div class="note no-print" style="margin-top:16px">${icon('file')}<div>${t('disclaimer')}</div></div>`;
   return h;
 };
-const PAGE_LIST=[['dashboard'],['inventory'],['shifts'],['shifts_digital'],['digital_mech'],['income_expense'],['monthly'],['companies'],['supplier'],['partners'],['reports'],['users']];
+const PAGE_LIST=[['dashboard'],['inventory'],['shifts'],['shifts_digital'],['digital_mech'],['income_expense'],['monthly'],['companies'],['supplier'],['partners'],['salaries'],['reports'],['users']];
 function editUser(id){
   const u=id?APP.users.find(x=>x.id===id):{name:'',username:'',password:'',role:'branch',branchId:'b1',pages:null};
   const sup=isSuper();
